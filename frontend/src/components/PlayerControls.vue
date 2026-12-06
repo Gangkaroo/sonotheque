@@ -491,7 +491,6 @@ function formatTime(value: number) {
 }
 
 .player-progress-loading {
-  animation: player-seek-loading 0.85s ease-in-out infinite;
   background: linear-gradient(90deg, transparent, rgb(var(--v-theme-primary)), transparent);
   border-radius: 999px;
   height: 3px;
@@ -501,6 +500,12 @@ function formatTime(value: number) {
   position: absolute;
   right: 12px;
   top: 16px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .player-progress-loading {
+    animation: player-seek-loading 0.85s ease-in-out infinite;
+  }
 }
 
 .player-meta-link {

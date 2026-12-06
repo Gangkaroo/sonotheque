@@ -5,6 +5,7 @@ export default {
   },
   actions: {
     toggleNavigation: 'Navigation ein- oder ausblenden',
+    skipToContent: 'Zum Inhalt springen',
     navigateBack: 'Zurück',
     navigateForward: 'Vorwärts',
   },
@@ -801,6 +802,10 @@ export default {
     removeTrackTitle: 'Titel entfernen?',
     removeTrackWarning: '{title} aus dieser Playlist entfernen? Die Musikdatei bleibt unverändert.',
     dragTrack: 'Titel ziehen, um Reihenfolge zu ändern',
+    reorderTrack: '{title} verschieben',
+    moveUp: 'Nach oben',
+    moveDown: 'Nach unten',
+    trackMoved: '{title} wurde an Position {position} verschoben.',
     unavailable: 'Nicht verfügbar',
     addToPlaylist: 'Zu Playlist hinzufügen',
     addTrackTitle: 'Titel zu Playlist hinzufügen',
@@ -879,6 +884,8 @@ export default {
     closeNowPlaying: 'Wiedergabedetails schließen',
     removeFromQueue: 'Aus Warteschlange entfernen',
     dragQueueItem: 'Ziehen, um Reihenfolge zu ändern',
+    moveEarlier: 'Früher abspielen',
+    moveLater: 'Später abspielen',
     enrichmentDisabledTitle: 'Online-Informationen sind deaktiviert',
     enrichmentDisabledDescription: 'Aktiviere Online-Informationen in den Einstellungen, um Quelleninformationen zur aktuellen Musik zu laden.',
     enrichmentStates: {

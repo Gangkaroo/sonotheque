@@ -24,6 +24,8 @@ export const useFavoritesStore = defineStore('favorites', () => {
   const albumsLoading = ref(false)
   const idsLoaded = ref(false)
   const error = ref<string | null>(null)
+  let trackRequest = 0
+  let albumRequest = 0
   const favoriteTrackSet = computed(() => new Set(trackIds.value))
   const favoriteAlbumSet = computed(() => new Set(albumIds.value))
 
@@ -53,26 +55,30 @@ export const useFavoritesStore = defineStore('favorites', () => {
   }
 
   async function loadTracks(page = 1, search = '') {
+    const request = ++trackRequest
     tracksLoading.value = true
     error.value = null
     try {
-      tracks.value = await apiRequest<CatalogPage<Track>>(withLibraryRootScope(`/favorites/tracks?page=${page}${search ? `&search=${encodeURIComponent(search)}` : ''}`))
+      const result = await apiRequest<CatalogPage<Track>>(withLibraryRootScope(`/favorites/tracks?page=${page}${search ? `&search=${encodeURIComponent(search)}` : ''}`))
+      if (request === trackRequest) tracks.value = result
     } catch (cause) {
-      error.value = errorMessage(cause)
+      if (request === trackRequest) error.value = errorMessage(cause)
     } finally {
-      tracksLoading.value = false
+      if (request === trackRequest) tracksLoading.value = false
     }
   }
 
   async function loadAlbums(page = 1, search = '') {
+    const request = ++albumRequest
     albumsLoading.value = true
     error.value = null
     try {
-      albums.value = await apiRequest<CatalogPage<Album>>(withLibraryRootScope(`/favorites/albums?page=${page}${search ? `&search=${encodeURIComponent(search)}` : ''}`))
+      const result = await apiRequest<CatalogPage<Album>>(withLibraryRootScope(`/favorites/albums?page=${page}${search ? `&search=${encodeURIComponent(search)}` : ''}`))
+      if (request === albumRequest) albums.value = result
     } catch (cause) {
-      error.value = errorMessage(cause)
+      if (request === albumRequest) error.value = errorMessage(cause)
     } finally {
-      albumsLoading.value = false
+      if (request === albumRequest) albumsLoading.value = false
     }
   }
 

@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import EmptyCatalogState from '@/components/EmptyCatalogState.vue'
 import CatalogRating from '@/components/CatalogRating.vue'
+import CatalogPagination from '@/components/CatalogPagination.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import TooltipIconButton from '@/components/TooltipIconButton.vue'
 import type { Track } from '@/stores/catalog'
@@ -20,6 +21,57 @@ const activeTab = ref<'recent' | 'most-played-tracks' | 'most-played-albums'>('r
 const recentPage = ref(1)
 const mostPlayedTrackPage = ref(1)
 const mostPlayedAlbumPage = ref(1)
+const visibleCounts = { recent: ref(2), tracks: ref(2), albums: ref(2) }
+const visibleRecentPlays = computed(() => statistics.recentPlays.items.slice(0, visibleCounts.recent.value))
+const visibleTracks = computed(() => statistics.mostPlayedTracks.items.slice(0, visibleCounts.tracks.value))
+const visibleAlbums = computed(() => statistics.mostPlayedAlbums.items.slice(0, visibleCounts.albums.value))
+let renderFrame: number | undefined
+
+// Mount expensive row controls in small batches, yielding to browser input between batches.
+watch(() => [activeTab.value, statistics.recentPlays.items, statistics.mostPlayedTracks.items, statistics.mostPlayedAlbums.items] as const,
+  ([tab, recent, tracks, albums], previous) => {
+    if (renderFrame !== undefined) cancelAnimationFrame(renderFrame)
+    if (recent !== previous?.[1]) visibleCounts.recent.value = 2
+    if (tracks !== previous?.[2]) visibleCounts.tracks.value = 2
+    if (albums !== previous?.[3]) visibleCounts.albums.value = 2
+    const count = tab === 'recent' ? visibleCounts.recent : tab === 'most-played-tracks' ? visibleCounts.tracks : visibleCounts.albums
+    const total = tab === 'recent' ? recent.length : tab === 'most-played-tracks' ? tracks.length : albums.length
+    function renderBatch() {
+      renderFrame = undefined
+      if (count.value >= total) return
+      count.value += 2
+      renderFrame = requestAnimationFrame(renderBatch)
+    }
+    renderFrame = requestAnimationFrame(renderBatch)
+  }, { immediate: true })
+onScopeDispose(() => {
+  if (renderFrame !== undefined) cancelAnimationFrame(renderFrame)
+})
+const resultsTop = ref<HTMLElement | null>(null)
+const loadedRevision = new Map<string, number>()
+const currentPage = computed(() => activeTab.value === 'recent' ? recentPage.value
+  : activeTab.value === 'most-played-tracks' ? mostPlayedTrackPage.value : mostPlayedAlbumPage.value)
+const lastPage = computed(() => activeTab.value === 'recent' ? statistics.recentPlays.lastPage
+  : activeTab.value === 'most-played-tracks' ? statistics.mostPlayedTracks.lastPage : statistics.mostPlayedAlbums.lastPage)
+
+function changePage(page: number) {
+  if (page === currentPage.value) return
+  if (activeTab.value === 'recent') loadRecentPage(page)
+  if (activeTab.value === 'most-played-tracks') loadMostPlayedTrackPage(page)
+  if (activeTab.value === 'most-played-albums') loadMostPlayedAlbumPage(page)
+  void nextTick(() => resultsTop.value?.scrollIntoView({ behavior: 'auto', block: 'start' }))
+}
+
+async function loadActiveTab() {
+  const tab = activeTab.value
+  const revision = statistics.historyRevision
+  if (loadedRevision.get(tab) === revision) return
+  loadedRevision.set(tab, revision)
+  if (tab === 'recent') await statistics.loadRecentPlays(recentPage.value)
+  if (tab === 'most-played-tracks') await statistics.loadMostPlayedTracks(mostPlayedTrackPage.value)
+  if (tab === 'most-played-albums') await statistics.loadMostPlayedAlbums(mostPlayedAlbumPage.value)
+  if (statistics.error) loadedRevision.delete(tab)
+}
 
 function formatDate(value?: string | null) {
   return formatDateTime(value, locale.value)
@@ -55,18 +107,12 @@ function loadMostPlayedAlbumPage(page = mostPlayedAlbumPage.value) {
 
 onMounted(() => {
   void favorites.loadIds()
-  loadRecentPage()
-  loadMostPlayedTrackPage()
-  loadMostPlayedAlbumPage()
+  void loadActiveTab()
 })
 
 watch(
-  () => statistics.historyRevision,
-  () => {
-    if (activeTab.value === 'recent') loadRecentPage()
-    if (activeTab.value === 'most-played-tracks') loadMostPlayedTrackPage()
-    if (activeTab.value === 'most-played-albums') loadMostPlayedAlbumPage()
-  },
+  () => [activeTab.value, statistics.historyRevision],
+  () => { void loadActiveTab() },
 )
 </script>
 
@@ -83,18 +129,26 @@ watch(
     </v-tabs>
 
     <v-divider />
+    <div ref="resultsTop" />
+    <CatalogPagination class="my-4" :model-value="currentPage" :length="lastPage" @update:model-value="changePage" />
 
     <v-window v-model="activeTab">
-      <v-window-item value="recent">
+      <v-window-item value="recent" :transition="false" :reverse-transition="false">
         <v-skeleton-loader v-if="statistics.recentPlaysLoading" type="list-item-three-line@6" />
         <v-list v-else-if="statistics.recentPlays.items.length" lines="three">
           <v-list-item
-            v-for="play in statistics.recentPlays.items"
+            v-for="play in visibleRecentPlays"
             :key="play.id"
+            v-memo="[play, play.track.rating, player.currentTrack?.id, player.isPlaying, favorites.trackIds, locale]"
             class="track-list-item"
             :class="{ 'current-track': player.currentTrack?.id === play.track.id }"
-            prepend-icon="mdi-clock-outline"
           >
+            <template #prepend>
+              <v-avatar class="me-4" rounded="lg" size="64">
+                <v-img v-if="play.track.album?.artworkThumbnailUrl" :src="play.track.album.artworkThumbnailUrl" cover />
+                <v-icon v-else icon="mdi-album" />
+              </v-avatar>
+            </template>
             <v-list-item-title class="font-weight-bold">
               <RouterLink class="history-link" :to="{ name: 'track-detail', params: { id: play.track.id } }">
                 {{ play.track.title }}
@@ -168,21 +222,24 @@ watch(
         <v-card-text v-else>
           <EmptyCatalogState :title="t('history.emptyRecentTitle')" :description="t('history.emptyRecentDescription')" icon="mdi-history" />
         </v-card-text>
-        <v-card-actions v-if="statistics.recentPlays.lastPage > 1">
-          <v-pagination v-model="recentPage" :length="statistics.recentPlays.lastPage" @update:model-value="loadRecentPage" />
-        </v-card-actions>
       </v-window-item>
 
-      <v-window-item value="most-played-tracks">
+      <v-window-item value="most-played-tracks" :transition="false" :reverse-transition="false">
         <v-skeleton-loader v-if="statistics.mostPlayedTracksLoading" type="list-item-three-line@6" />
         <v-list v-else-if="statistics.mostPlayedTracks.items.length" lines="three">
           <v-list-item
-            v-for="track in statistics.mostPlayedTracks.items"
+            v-for="track in visibleTracks"
             :key="track.id"
+            v-memo="[track, track.rating, track.playStatistics.playCount, player.currentTrack?.id, player.isPlaying, favorites.trackIds, locale]"
             class="track-list-item"
             :class="{ 'current-track': player.currentTrack?.id === track.id }"
-            prepend-icon="mdi-headphones"
           >
+            <template #prepend>
+              <v-avatar class="me-4" rounded="lg" size="64">
+                <v-img v-if="track.album?.artworkThumbnailUrl" :src="track.album.artworkThumbnailUrl" cover />
+                <v-icon v-else icon="mdi-album" />
+              </v-avatar>
+            </template>
             <v-list-item-title class="font-weight-bold">
               <RouterLink class="history-link" :to="{ name: 'track-detail', params: { id: track.id } }">
                 {{ track.title }}
@@ -256,21 +313,24 @@ watch(
         <v-card-text v-else>
           <EmptyCatalogState :title="t('history.emptyMostPlayedTitle')" :description="t('history.emptyMostPlayedDescription')" icon="mdi-chart-bar" />
         </v-card-text>
-        <v-card-actions v-if="statistics.mostPlayedTracks.lastPage > 1">
-          <v-pagination v-model="mostPlayedTrackPage" :length="statistics.mostPlayedTracks.lastPage" @update:model-value="loadMostPlayedTrackPage" />
-        </v-card-actions>
       </v-window-item>
 
-      <v-window-item value="most-played-albums">
+      <v-window-item value="most-played-albums" :transition="false" :reverse-transition="false">
         <v-skeleton-loader v-if="statistics.mostPlayedAlbumsLoading" type="list-item-three-line@6" />
         <v-list v-else-if="statistics.mostPlayedAlbums.items.length" lines="two">
           <v-list-item
-            v-for="album in statistics.mostPlayedAlbums.items"
+            v-for="album in visibleAlbums"
             :key="album.id"
+            v-memo="[album, locale]"
             class="track-list-item"
-            prepend-icon="mdi-album"
             :to="{ name: 'album-detail', params: { id: album.id } }"
           >
+            <template #prepend>
+              <v-avatar class="me-4" rounded="lg" size="64">
+                <v-img v-if="album.artworkThumbnailUrl" :src="album.artworkThumbnailUrl" cover />
+                <v-icon v-else icon="mdi-album" />
+              </v-avatar>
+            </template>
             <v-list-item-title class="font-weight-bold">{{ album.title }}</v-list-item-title>
             <v-list-item-subtitle>
               {{ album.primaryArtist?.name ?? t('catalog.unknownArtist') }}
@@ -287,11 +347,9 @@ watch(
         <v-card-text v-else>
           <EmptyCatalogState :title="t('history.emptyMostPlayedAlbumsTitle')" :description="t('history.emptyMostPlayedAlbumsDescription')" icon="mdi-album" />
         </v-card-text>
-        <v-card-actions v-if="statistics.mostPlayedAlbums.lastPage > 1">
-          <v-pagination v-model="mostPlayedAlbumPage" :length="statistics.mostPlayedAlbums.lastPage" @update:model-value="loadMostPlayedAlbumPage" />
-        </v-card-actions>
       </v-window-item>
     </v-window>
+    <CatalogPagination class="my-4" :model-value="currentPage" :length="lastPage" @update:model-value="changePage" />
   </v-card>
 </template>
 

@@ -103,6 +103,12 @@ function navigateBack() {
   if (canNavigateBack.value) router.back()
 }
 
+function skipToContent() {
+  const main = document.getElementById('main-content')
+  main?.focus({ preventScroll: true })
+  main?.scrollIntoView({ block: 'start' })
+}
+
 function navigateForward() {
   if (canNavigateForward.value) router.forward()
 }
@@ -128,6 +134,9 @@ watch(
 
 <template>
   <v-app>
+    <a class="skip-link d-sr-only-focusable" href="#main-content" @click.prevent="skipToContent">
+      {{ t('actions.skipToContent') }}
+    </a>
     <v-navigation-drawer v-if="!isSetup" v-model="drawer" width="272">
       <div class="brand pa-5">
         <v-icon color="primary" icon="mdi-waveform" size="34" />
@@ -237,7 +246,7 @@ watch(
       </template>
     </v-app-bar>
 
-    <v-main>
+    <v-main id="main-content" tabindex="-1">
       <v-container class="page-container py-8" fluid>
         <router-view v-slot="{ Component, route: currentRoute }">
           <KeepAlive :max="12">
@@ -261,6 +270,17 @@ watch(
 </template>
 
 <style scoped>
+.skip-link {
+  position: fixed;
+  inset-block-start: 0.5rem;
+  inset-inline-start: 0.5rem;
+  z-index: 3000;
+  padding: 0.5rem 1rem;
+  border-radius: 0.25rem;
+  background: rgb(var(--v-theme-surface));
+  color: rgb(var(--v-theme-on-surface));
+}
+
 .brand {
   display: flex;
   align-items: center;

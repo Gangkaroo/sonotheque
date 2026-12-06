@@ -458,8 +458,9 @@ watch([backArtistId, trackId, () => libraryRootScope.selectedRootId], () => {
     <v-card class="mb-6" border rounded="xl">
       <v-card-item>
         <template #prepend>
-          <v-avatar color="primary" variant="tonal" size="44">
-            <v-icon icon="mdi-music-note" />
+          <v-avatar rounded="lg" size="64">
+            <v-img v-if="track.album?.artworkThumbnailUrl" :src="track.album.artworkThumbnailUrl" cover />
+            <v-icon v-else icon="mdi-album" />
           </v-avatar>
         </template>
         <template #append>

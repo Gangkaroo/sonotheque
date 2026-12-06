@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import AddToPlaylistDialog from '@/components/AddToPlaylistDialog.vue'
@@ -7,11 +7,13 @@ import CatalogRating from '@/components/CatalogRating.vue'
 import EmptyCatalogState from '@/components/EmptyCatalogState.vue'
 import TooltipIconButton from '@/components/TooltipIconButton.vue'
 import TrackPlaylistMembershipMenu from '@/components/TrackPlaylistMembershipMenu.vue'
+import TrackReorderMenu from '@/components/TrackReorderMenu.vue'
 import type { Track } from '@/stores/catalog'
 import { usePlayerStore } from '@/stores/player'
 import type { PlaylistDetail, PlaylistItem } from '@/stores/playlists'
 import { usePlaylistsStore } from '@/stores/playlists'
 import { formatDateTime, formatDuration } from '@/utils/formatters'
+import { preferredScrollBehavior } from '@/utils/scrollBehavior'
 
 const props = defineProps<{
   canReorder: boolean
@@ -209,6 +211,26 @@ function isNoopDropIndex(targetIndex: number) {
   return sourceIndex < 0 || targetIndex === sourceIndex || targetIndex === sourceIndex + 1
 }
 
+const reorderId = useId()
+const reorderAnnouncement = ref('')
+
+async function moveItem(item: PlaylistItem, index: number, direction: -1 | 1) {
+  const target = index + direction
+  if (!props.canReorder || playlists.saving || target < 0 || target >= props.playlist.items.length) return
+  const ids = props.playlist.items.map(entry => entry.id)
+  ids.splice(index, 1)
+  ids.splice(target, 0, item.id)
+  reorderAnnouncement.value = ''
+  try {
+    await playlists.reorderItems(props.playlist.id, ids)
+    reorderAnnouncement.value = t('playlists.trackMoved', { title: item.track.title, position: target + 1 })
+  } catch {
+    // The store exposes the error to the playlist view.
+  }
+  await nextTick()
+  document.getElementById(`${reorderId}-${item.id}`)?.focus()
+}
+
 async function dropItem() {
   if (!props.canReorder || selectionMode.value) return
 
@@ -262,7 +284,7 @@ watch(
 
     await nextTick()
     document.getElementById(`playlist-item-${playlistId}-${itemId}`)?.scrollIntoView({
-      behavior: 'smooth',
+      behavior: preferredScrollBehavior(),
       block: 'center',
     })
   },
@@ -364,19 +386,14 @@ onBeforeUnmount(stopDragAutoScroll)
               @update:model-value="toggleItemSelection(item.id)"
             />
             <span class="playlist-position text-caption text-medium-emphasis">{{ index + 1 }}</span>
-            <v-tooltip v-if="!selectionMode" :text="t('playlists.dragTrack')" location="top">
-              <template #activator="{ props: tooltipProps }">
-                <v-icon
-                  v-bind="tooltipProps"
-                  :aria-label="t('playlists.dragTrack')"
-                  class="text-medium-emphasis"
-                  :class="{ 'playlist-drag-handle': canReorder }"
-                  :disabled="!canReorder"
-                  icon="mdi-drag"
-                  size="default"
-                />
-              </template>
-            </v-tooltip>
+            <TrackReorderMenu
+              v-if="!selectionMode && canReorder"
+              :id="`${reorderId}-${item.id}`"
+              :title="item.track.title"
+              :can-move-up="index > 0 && !playlists.saving"
+              :can-move-down="index < playlist.items.length - 1 && !playlists.saving"
+              @move="moveItem(item, index, $event)"
+            />
           </div>
           <v-avatar class="me-4" rounded="lg" size="64">
             <v-img
@@ -523,6 +540,7 @@ onBeforeUnmount(stopDragAutoScroll)
     </v-card>
   </v-dialog>
 
+  <div class="d-sr-only" role="status">{{ reorderAnnouncement }}</div>
   <v-dialog v-model="removeItemDialog" max-width="520">
     <v-card rounded="xl">
       <v-card-title>{{ t('playlists.removeTrackTitle') }}</v-card-title>
@@ -635,12 +653,6 @@ onBeforeUnmount(stopDragAutoScroll)
   justify-content: flex-end;
   min-width: 1.75rem;
   padding-inline-end: 0.5rem;
-}
-
-.playlist-drag-handle {
-  cursor: grab;
-  height: 2rem;
-  width: 2rem;
 }
 
 .playlist-actions {

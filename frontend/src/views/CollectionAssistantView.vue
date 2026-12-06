@@ -10,6 +10,7 @@ import { useLibraryRootScopeStore } from '@/stores/libraryRootScope'
 import { useLibraryRootsStore } from '@/stores/libraryRoots'
 import { usePlayerStore } from '@/stores/player'
 import type { CollectionAssistantMessage } from '@/stores/collectionAssistant'
+import { preferredScrollBehavior } from '@/utils/scrollBehavior'
 
 const { locale, t } = useI18n()
 const assistant = useCollectionAssistantStore()
@@ -56,7 +57,7 @@ watch(
   () => messages.value.length,
   async () => {
     await nextTick()
-    conversationElement.value?.lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    conversationElement.value?.lastElementChild?.scrollIntoView({ behavior: preferredScrollBehavior(), block: 'nearest' })
   },
 )
 

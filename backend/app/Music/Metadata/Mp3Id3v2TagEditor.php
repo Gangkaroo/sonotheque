@@ -193,7 +193,7 @@ class Mp3Id3v2TagEditor
         array $removedTagKeys,
         array $popularimeterFrames,
     ): ?array {
-        $source = fopen($path, 'rb');
+        $source = (new MetadataFileOpener())->open($path, 'rb');
         if ($source === false) {
             throw new RuntimeException('Could not read the audio file for ID3v2 editing.');
         }
@@ -295,7 +295,7 @@ class Mp3Id3v2TagEditor
         string $replacementTag,
         bool &$writeStarted,
     ): void {
-        $stream = fopen($path, 'r+b');
+        $stream = (new MetadataFileOpener())->open($path, 'r+b');
         if ($stream === false) {
             throw new RuntimeException('Could not open the audio file for in-place ID3v2 editing.');
         }
@@ -324,7 +324,7 @@ class Mp3Id3v2TagEditor
 
     private function restoreTagPrefix(string $path, string $originalTag): void
     {
-        $stream = fopen($path, 'r+b');
+        $stream = (new MetadataFileOpener())->open($path, 'r+b');
         if ($stream === false) {
             throw new RuntimeException('Could not reopen the audio file to restore its original ID3v2 tag.');
         }
@@ -361,7 +361,7 @@ class Mp3Id3v2TagEditor
         array $removedTagKeys,
         array $popularimeterFrames,
     ): void {
-        $source = fopen($sourcePath, 'rb');
+        $source = (new MetadataFileOpener())->open($sourcePath, 'rb');
         $target = fopen($temporaryPath, 'xb');
         if ($source === false || $target === false) {
             if (is_resource($source)) {

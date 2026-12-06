@@ -5,6 +5,7 @@ export default {
   },
   actions: {
     toggleNavigation: 'Toggle navigation',
+    skipToContent: 'Skip to content',
     navigateBack: 'Go back',
     navigateForward: 'Go forward',
   },
@@ -801,6 +802,10 @@ export default {
     removeTrackTitle: 'Remove track?',
     removeTrackWarning: 'Remove {title} from this playlist? The music file remains untouched.',
     dragTrack: 'Drag track to reorder',
+    reorderTrack: 'Reorder {title}',
+    moveUp: 'Move up',
+    moveDown: 'Move down',
+    trackMoved: '{title} moved to position {position}.',
     unavailable: 'Unavailable',
     addToPlaylist: 'Add to playlist',
     addTrackTitle: 'Add track to playlist',
@@ -879,6 +884,8 @@ export default {
     closeNowPlaying: 'Close playback details',
     removeFromQueue: 'Remove from queue',
     dragQueueItem: 'Drag to reorder',
+    moveEarlier: 'Move earlier',
+    moveLater: 'Move later',
     enrichmentDisabledTitle: 'Online information is disabled',
     enrichmentDisabledDescription: 'Enable online information in Settings to load attributed context for the current music.',
     enrichmentStates: {

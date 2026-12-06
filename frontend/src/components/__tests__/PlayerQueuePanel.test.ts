@@ -85,6 +85,18 @@ describe('PlayerQueuePanel', () => {
     expect(dataTransfer.setData).toHaveBeenCalledWith('text/plain', '0')
     expect(wrapper.emitted('move')).toEqual([[0, 2]])
   })
+
+  it('moves a queue entry from its menu without toggling playback', async () => {
+    const wrapper = await mountPanel()
+    const menu = wrapper.findAllComponents({ name: 'TrackReorderMenu' })[1]!
+    menu.vm.$emit('move', -1)
+    await wrapper.vm.$nextTick()
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.emitted('move')).toEqual([[2, 1]])
+    expect(wrapper.emitted('toggle')).toBeUndefined()
+    expect(wrapper.get('[role="status"]').text()).toBe('Third track moved to position 2.')
+  })
 })
 
 async function mountPanel() {

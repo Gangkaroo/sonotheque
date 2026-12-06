@@ -100,17 +100,12 @@ const albumTechnicalChips = computed(() => {
   return chips
 })
 const albumDetails = computed(() => {
-  const details = props.album.originalReleaseYear === undefined
-    || props.album.originalReleaseYear === null
-    ? t('albums.trackCount', { count: props.album.trackCount })
-    : t('albums.details', {
-      year: props.album.originalReleaseYear,
-      count: props.album.trackCount,
-    })
-
-  return props.album.discTotal
-    ? `${details} · ${t('albums.discCount', { count: props.album.discTotal })}`
-    : details
+  return [
+    props.album.originalReleaseYear,
+    albumPlayingTime.value ? t('catalog.playingTime', { duration: albumPlayingTime.value }) : null,
+    t('albums.trackCount', { count: props.album.trackCount }),
+    props.album.discTotal ? t('albums.discCount', { count: props.album.discTotal }) : null,
+  ].filter(value => value !== undefined && value !== null).join(' · ')
 })
 const albumPlaybackStats = computed(() => {
   const totalTrackPlays = tracks.value.reduce(
@@ -286,7 +281,7 @@ async function savePersonalMetadata() {
       </v-card-subtitle>
     </v-card-item>
     <v-card-text class="text-medium-emphasis">
-      {{ albumDetails }}<span v-if="albumPlayingTime"> · {{ t('catalog.playingTime', { duration: albumPlayingTime }) }}</span>
+      {{ albumDetails }}
       <span v-if="showLibraryRoot && album.libraryRoot"> · {{ album.libraryRoot.name }}</span>
       <div v-if="albumGenres.length || artistCountry || album.recordLabels.length || albumTechnicalChips.length" class="album-classification mt-4">
         <div v-if="albumGenres.length || artistCountry || album.recordLabels.length" class="d-flex flex-wrap ga-2">

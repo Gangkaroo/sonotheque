@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import TooltipIconButton from '@/components/TooltipIconButton.vue'
+import TrackReorderMenu from '@/components/TrackReorderMenu.vue'
 import type { PlayableTrack } from '@/stores/player'
 import { formatDuration, formatTotalDuration } from '@/utils/formatters'
 
@@ -36,6 +37,18 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const reorderId = useId()
+const reorderAnnouncement = ref('')
+
+async function moveQueueItem(track: PlayableTrack, index: number, direction: -1 | 1) {
+  const target = index + direction
+  if (target < 0 || target >= props.queue.length) return
+  reorderAnnouncement.value = ''
+  emit('move', index, target)
+  await nextTick()
+  document.getElementById(`${reorderId}-${target}`)?.focus()
+  reorderAnnouncement.value = t('playlists.trackMoved', { title: track.title, position: target + 1 })
+}
 const draggedQueueIndex = ref<number | null>(null)
 const queueItems = computed<QueueItem[]>(() => props.queue.map((track, index) => ({ track, index })))
 const queuePlayingTime = computed(() => {
@@ -94,6 +107,7 @@ function dropQueueItem(targetIndex: number) {
 </script>
 
 <template>
+  <div class="d-sr-only" role="status">{{ reorderAnnouncement }}</div>
   <div v-if="playbackScopeLabels.length" class="queue-playback-scope pa-4">
     <div class="d-flex align-start ga-3">
       <v-icon color="primary" :icon="playbackScopeIcon" />
@@ -173,17 +187,14 @@ function dropQueueItem(targetIndex: number) {
       >
         <template #prepend>
           <div class="queue-prepend">
-            <v-tooltip :text="t('player.dragQueueItem')" location="top">
-              <template #activator="{ props: tooltipProps }">
-                <v-icon
-                  v-bind="tooltipProps"
-                  :aria-label="t('player.dragQueueItem')"
-                  class="queue-drag-handle text-medium-emphasis"
-                  icon="mdi-drag"
-                  size="small"
-                />
-              </template>
-            </v-tooltip>
+            <TrackReorderMenu
+              :id="`${reorderId}-${index}`"
+              :title="track.title"
+              playback-order
+              :can-move-up="index > 0"
+              :can-move-down="index < queue.length - 1"
+              @move="moveQueueItem(track, index, $event)"
+            />
             <v-avatar :color="section.key === 'current' ? 'primary' : undefined" variant="tonal">
               <v-icon :icon="sectionIcon(section.key)" />
             </v-avatar>
@@ -306,10 +317,6 @@ function dropQueueItem(targetIndex: number) {
   display: flex;
   gap: 0.5rem;
   padding-inline-end: calc(0.35rem + 5px);
-}
-
-.queue-drag-handle {
-  cursor: grab;
 }
 
 .queue-actions {

@@ -73,4 +73,29 @@ describe('favorites store', () => {
     expect(favorites.albums.items[0]?.title).toBe('Album')
     expect(favorites.tracks.items[0]?.title).toBe('Track')
   })
+
+  it.each(['albums', 'tracks'] as const)('ignores superseded %s responses and errors', async (list) => {
+    const pending: Array<{ resolve: (response: Response) => void, reject: (error: Error) => void }> = []
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve, reject) => {
+      pending.push({ resolve, reject })
+    })))
+    const favorites = useFavoritesStore()
+    const load = list === 'albums' ? favorites.loadAlbums : favorites.loadTracks
+    const old = load(1, 'Old')
+    const superseded = load(1, 'Superseded')
+    const latest = load(1, 'Latest')
+
+    pending[1]!.reject(new Error('Stale failure'))
+    await superseded
+    expect(favorites.error).toBeNull()
+    expect(favorites[`${list}Loading`]).toBe(true)
+
+    pending[2]!.resolve(Response.json({ items: [{ id: 3, title: 'Latest' }], total: 1, page: 1, lastPage: 1 }))
+    await latest
+    pending[0]!.resolve(Response.json({ items: [{ id: 1, title: 'Old' }], total: 50, page: 1, lastPage: 2 }))
+    await old
+
+    expect(favorites[list]).toMatchObject({ items: [{ id: 3, title: 'Latest' }], total: 1, lastPage: 1 })
+    expect(favorites[`${list}Loading`]).toBe(false)
+  })
 })

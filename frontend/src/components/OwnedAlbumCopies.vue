@@ -227,7 +227,7 @@ function copyFacts(copy: OwnedAlbumCopy) {
           prepend-inner-icon="mdi-disc-player"
         />
         <v-row dense>
-          <v-col cols="12" sm="7">
+          <v-col cols="12" sm="6">
             <v-text-field
               v-model="form.purchaseSource"
               clearable
@@ -236,7 +236,7 @@ function copyFacts(copy: OwnedAlbumCopy) {
               prepend-inner-icon="mdi-storefront-outline"
             />
           </v-col>
-          <v-col cols="12" sm="5">
+          <v-col cols="12" sm="6">
             <v-text-field
               v-model="form.purchaseDate"
               clearable
@@ -245,7 +245,7 @@ function copyFacts(copy: OwnedAlbumCopy) {
               type="date"
             />
           </v-col>
-          <v-col cols="8">
+          <v-col cols="12" sm="6">
             <v-text-field
               v-model="form.purchasePriceAmount"
               inputmode="decimal"
@@ -255,7 +255,7 @@ function copyFacts(copy: OwnedAlbumCopy) {
               type="number"
             />
           </v-col>
-          <v-col cols="4">
+          <v-col cols="12" sm="6">
             <v-text-field v-model="form.purchasePriceCurrency" :label="t('albums.currency')" maxlength="3" />
           </v-col>
           <v-col cols="12" sm="6">

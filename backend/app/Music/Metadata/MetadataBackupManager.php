@@ -238,7 +238,7 @@ class MetadataBackupManager
 
     private function copyExclusive(string $sourcePath, string $destination): void
     {
-        $source = fopen($sourcePath, 'rb');
+        $source = (new MetadataFileOpener())->open($sourcePath, 'rb');
         $target = fopen($destination, 'xb');
         if ($source === false || $target === false) {
             if (is_resource($source)) {
