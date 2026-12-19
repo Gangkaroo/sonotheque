@@ -73,6 +73,7 @@ Route::post('/albums/{album}/playlist-export', [AlbumPlaylistExportController::c
 Route::get('/albums/{album}/discogs/candidates', [AlbumDiscogsController::class, 'candidates']);
 Route::get('/albums/{album}/discogs/releases/{releaseId}/collection-instances', [AlbumDiscogsController::class, 'collectionInstances']);
 Route::post('/albums/{album}/owned-copies', [OwnedAlbumCopyController::class, 'store']);
+Route::get('/purchase-stores', [OwnedAlbumCopyController::class, 'stores']);
 Route::patch('/albums/{album}/owned-copies/{ownedAlbumCopy}', [OwnedAlbumCopyController::class, 'update']);
 Route::delete('/albums/{album}/owned-copies/{ownedAlbumCopy}', [OwnedAlbumCopyController::class, 'destroy']);
 Route::get('/albums/{album}/owned-copies/{ownedAlbumCopy}/discogs', [AlbumDiscogsController::class, 'show']);

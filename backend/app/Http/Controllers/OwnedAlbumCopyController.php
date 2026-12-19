@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Album;
 use App\Models\OwnedAlbumCopy;
+use App\Models\PurchaseStore;
 use App\Music\Enrichment\DiscogsMusicianCreditImporter;
 use App\Support\CatalogPayloads;
 use Illuminate\Http\JsonResponse;
@@ -11,6 +12,12 @@ use Illuminate\Http\Request;
 
 class OwnedAlbumCopyController extends Controller
 {
+    public function stores(): JsonResponse
+    {
+        return response()->json(['items' => PurchaseStore::query()
+            ->orderBy('normalized_name')->get(['id', 'name'])]);
+    }
+
     public function __construct(
         private readonly CatalogPayloads $payloads,
         private readonly DiscogsMusicianCreditImporter $musicianCredits,
@@ -58,14 +65,14 @@ class OwnedAlbumCopyController extends Controller
 
         return [
             'is_physical' => $validated['isPhysical'],
-            'physical_format' => $validated['isPhysical'] ? $validated['physicalFormat'] : null,
-            'purchase_source' => $this->nullableText($validated['purchaseSource']),
-            'purchase_date' => $validated['purchaseDate'],
-            'purchase_price_amount' => $validated['purchasePriceAmount'],
-            'purchase_price_currency' => $this->currency($validated['purchasePriceCurrency']),
-            'media_condition' => $this->nullableText($validated['mediaCondition']),
-            'sleeve_condition' => $this->nullableText($validated['sleeveCondition']),
-            'notes' => $this->nullableText($validated['notes']),
+            'physical_format' => $validated['isPhysical'] ? ($validated['physicalFormat'] ?? null) : null,
+            'purchase_source' => $this->nullableText($validated['purchaseSource'] ?? null),
+            'purchase_date' => $validated['purchaseDate'] ?? null,
+            'purchase_price_amount' => $validated['purchasePriceAmount'] ?? null,
+            'purchase_price_currency' => $this->currency($validated['purchasePriceCurrency'] ?? null),
+            'media_condition' => $this->nullableText($validated['mediaCondition'] ?? null),
+            'sleeve_condition' => $this->nullableText($validated['sleeveCondition'] ?? null),
+            'notes' => $this->nullableText($validated['notes'] ?? null),
         ];
     }
 

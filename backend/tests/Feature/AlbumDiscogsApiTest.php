@@ -141,7 +141,7 @@ class AlbumDiscogsApiTest extends TestCase
 
         $this->assertDatabaseHas('owned_album_copies', [
             'id' => $copy->id,
-            'purchase_source' => 'Local store',
+            'purchase_store_id' => \App\Models\PurchaseStore::forName('Local store')->id,
             'provider' => 'discogs',
             'external_release_id' => 456,
             'external_master_id' => 78,
@@ -162,7 +162,7 @@ class AlbumDiscogsApiTest extends TestCase
 
         $this->assertDatabaseHas('owned_album_copies', [
             'id' => $copy->id,
-            'purchase_source' => 'Local store',
+            'purchase_store_id' => \App\Models\PurchaseStore::forName('Local store')->id,
             'provider' => null,
             'external_release_id' => null,
         ]);

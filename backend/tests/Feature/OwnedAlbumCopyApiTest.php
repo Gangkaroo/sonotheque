@@ -74,7 +74,7 @@ class OwnedAlbumCopyApiTest extends TestCase
             'id' => $secondCopyId,
             'album_id' => $album->id,
             'is_physical' => false,
-            'purchase_source' => 'Download store',
+            'purchase_store_id' => \App\Models\PurchaseStore::forName('Download store')->id,
         ]);
     }
 
@@ -117,8 +117,54 @@ class OwnedAlbumCopyApiTest extends TestCase
         $this->assertDatabaseHas('owned_album_copies', [
             'id' => $copy->id,
             'physical_format' => 'vinyl',
-            'purchase_source' => 'Record store',
+            'purchase_store_id' => \App\Models\PurchaseStore::forName('Record store')->id,
         ]);
+    }
+
+    public function test_stores_are_shared_case_insensitively_and_suggestions_are_sorted(): void
+    {
+        $album = $this->createAlbum();
+        $first = $album->ownedCopies()->create(['is_physical' => true, 'purchase_source' => ' Bandcamp ']);
+        $second = $album->ownedCopies()->create(['is_physical' => false, 'purchase_source' => 'bandcamp']);
+        $album->ownedCopies()->create(['is_physical' => true, 'purchase_source' => 'Amazon']);
+
+        $this->assertSame($first->purchase_store_id, $second->purchase_store_id);
+        $this->assertSame('Bandcamp', $second->fresh()->purchase_source);
+        $this->getJson('/api/purchase-stores')->assertOk()
+            ->assertJsonCount(2, 'items')
+            ->assertJsonPath('items.0.name', 'Amazon')
+            ->assertJsonPath('items.1.name', 'Bandcamp');
+        $second->update(['purchase_source' => null]);
+        $this->assertNull($second->purchase_source);
+        $this->assertNull($second->fresh()->purchase_store_id);
+        $this->assertSame('Bandcamp', $first->fresh()->purchase_source);
+    }
+
+    public function test_copy_can_be_saved_without_optional_fields(): void
+    {
+        $album = $this->createAlbum();
+
+        $this->postJson("/api/albums/{$album->id}/owned-copies", ['isPhysical' => true])
+            ->assertCreated()
+            ->assertJsonPath('ownedCopies.0.purchaseSource', null);
+    }
+
+    public function test_migration_preserves_existing_sources_and_merges_case_variants(): void
+    {
+        $album = $this->createAlbum();
+        $migration = require database_path('migrations/2026_12_06_180000_normalize_purchase_stores.php');
+        $migration->down();
+        foreach ([' Store ', 'store', null] as $source) {
+            \Illuminate\Support\Facades\DB::table('owned_album_copies')->insert([
+                'album_id' => $album->id, 'is_physical' => true, 'purchase_source' => $source,
+            ]);
+        }
+        $migration->up();
+        $copies = $album->ownedCopies()->orderBy('id')->get();
+        $this->assertSame('Store', $copies[0]->purchase_source);
+        $this->assertSame($copies[0]->purchase_store_id, $copies[1]->purchase_store_id);
+        $this->assertNull($copies[2]->purchase_store_id);
+        $this->assertDatabaseCount('purchase_stores', 1);
     }
 
     private function createAlbum(string $title = 'Album'): Album

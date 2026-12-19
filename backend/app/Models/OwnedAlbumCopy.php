@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
@@ -27,6 +28,27 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 ])]
 class OwnedAlbumCopy extends Model
 {
+    protected $with = ['purchaseStore'];
+
+    /** @return BelongsTo<PurchaseStore, $this> */
+    public function purchaseStore(): BelongsTo
+    {
+        return $this->belongsTo(PurchaseStore::class);
+    }
+
+    protected function purchaseSource(): Attribute
+    {
+        return Attribute::make(
+            get: fn () => $this->purchaseStore?->name,
+            set: function (?string $value): array {
+                $store = filled(trim((string) $value)) ? PurchaseStore::forName($value) : null;
+                $this->setRelation('purchaseStore', $store);
+
+                return ['purchase_store_id' => $store?->id];
+            },
+        );
+    }
+
     /** @return BelongsTo<Album, $this> */
     public function album(): BelongsTo
     {

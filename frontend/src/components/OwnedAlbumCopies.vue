@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import DiscogsReleaseMatcher from '@/components/DiscogsReleaseMatcher.vue'
@@ -7,6 +7,7 @@ import TooltipIconButton from '@/components/TooltipIconButton.vue'
 import type { OwnedAlbumCopy, OwnedAlbumCopyValues } from '@/stores/catalog'
 import { useCatalogStore } from '@/stores/catalog'
 import { formatDateOnly } from '@/utils/formatters'
+import { apiRequest } from '@/api/client'
 
 const props = defineProps<{
   albumId: number
@@ -19,6 +20,16 @@ const props = defineProps<{
 const { locale, t } = useI18n()
 const catalog = useCatalogStore()
 const dialog = ref(false)
+const purchaseStores = ref<string[]>([])
+watch(dialog, async open => {
+  if (!open) return
+  try {
+    const result = await apiRequest<{ items: { id: number, name: string }[] }>('/purchase-stores')
+    purchaseStores.value = result.items.map(store => store.name)
+  } catch {
+    // New store names can still be entered if suggestions are unavailable.
+  }
+})
 const loading = ref(false)
 const error = ref<string | null>(null)
 const editingCopy = ref<OwnedAlbumCopy | null>(null)
@@ -80,7 +91,7 @@ async function save() {
   const values: OwnedAlbumCopyValues = {
     isPhysical: form.isPhysical,
     physicalFormat: form.isPhysical ? form.physicalFormat : null,
-    purchaseSource: form.purchaseSource.trim() || null,
+    purchaseSource: (form.purchaseSource ?? '').trim() || null,
     purchaseDate: form.purchaseDate || null,
     purchasePriceAmount: form.purchasePriceAmount.trim() || null,
     purchasePriceCurrency: form.purchasePriceCurrency.trim().toUpperCase() || null,
@@ -228,8 +239,9 @@ function copyFacts(copy: OwnedAlbumCopy) {
         />
         <v-row dense>
           <v-col cols="12" sm="6">
-            <v-text-field
+            <v-combobox
               v-model="form.purchaseSource"
+              :items="purchaseStores"
               clearable
               maxlength="255"
               :label="t('albums.purchaseSource')"

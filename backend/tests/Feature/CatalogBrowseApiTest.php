@@ -383,7 +383,7 @@ class CatalogBrowseApiTest extends TestCase
         ]);
         $this->assertDatabaseHas('owned_album_copies', [
             'album_id' => $album->id,
-            'purchase_source' => 'Local store',
+            'purchase_store_id' => \App\Models\PurchaseStore::forName('Local store')->id,
             'purchase_date' => '2024-05-17',
             'is_physical' => true,
             'physical_format' => 'vinyl',

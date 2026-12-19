@@ -78,5 +78,6 @@ describe('OwnedAlbumCopies', () => {
 
     expect(document.body.textContent).toContain('Add copy')
     expect(document.body.textContent).toContain('Purchase price')
+    expect(wrapper.findComponent({ name: 'VCombobox' }).exists()).toBe(true)
   })
 })
