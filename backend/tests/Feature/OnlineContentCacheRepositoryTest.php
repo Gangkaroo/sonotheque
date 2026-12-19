@@ -42,6 +42,22 @@ class OnlineContentCacheRepositoryTest extends TestCase
         $this->assertNotNull($found->expires_at);
     }
 
+    public function test_cleanup_removes_only_the_discontinued_lastfm_cache(): void
+    {
+        $repository = $this->app->make(OnlineContentCacheRepository::class);
+        $lookup = new ArtistLookup(10, 'Example Artist');
+        foreach (['lastfm', 'musicbrainz', 'wikipedia'] as $provider) {
+            $repository->store($provider, OnlineContentType::Artist, $lookup, OnlineContentStatus::NotFound, null, now()->addDay());
+        }
+
+        $migration = require database_path('migrations/2026_12_19_201000_remove_lastfm_enrichment_cache.php');
+        $migration->up();
+
+        $this->assertNull($repository->find('lastfm', OnlineContentType::Artist, $lookup));
+        $this->assertNotNull($repository->find('musicbrainz', OnlineContentType::Artist, $lookup));
+        $this->assertNotNull($repository->find('wikipedia', OnlineContentType::Artist, $lookup));
+    }
+
     public function test_lookup_hash_is_independent_of_associative_key_order(): void
     {
         $repository = $this->app->make(OnlineContentCacheRepository::class);

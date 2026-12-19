@@ -54,8 +54,8 @@ The Info panel in this screenshot uses sample enrichment text.
   condition, and Discogs release links.
 - Rate albums and tracks from 0.5 to 5 stars in half-star increments, with
   optional MP3 tag synchronization.
-- Enrich albums and artists with MusicBrainz, Discogs, Last.fm, and lyrics data,
-  using provider-aware caching and background refreshes.
+- Enrich albums and artists with MusicBrainz details and Wikipedia summaries,
+  link owned releases through Discogs, and display lyrics from LRCLIB.
 - Collect and manually refine musician credits associated with albums.
 
 ### Playback and playlists
@@ -138,9 +138,10 @@ required PHP runtime and development commands.
 
 ## Optional services
 
-- **Last.fm:** authorization, now-playing updates, and scrobbling.
+- **Last.fm:** account authorization, scrobbling, and delivery history.
 - **Discogs:** owned-release matching and collection information.
 - **MusicBrainz:** artist, album, and musician enrichment.
+- **Wikimedia:** Wikipedia biographies and album descriptions, plus artist portraits.
 - **LRCLIB:** synchronized or plain lyrics where available.
 - **Ollama:** local Collection Assistant with an explicitly selected model.
 - **Local audio analyzer:** optional CPU or NVIDIA CUDA audio embeddings.

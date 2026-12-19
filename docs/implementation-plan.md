@@ -747,7 +747,7 @@ Completed:
   frames. Playback-statistics frames are identified and protected while tag
   synchronization manages them.
 - Last.fm authorization and asynchronous scrobbling with encrypted credentials, shared counted-play rules, retry handling, and delivery state
-- Opt-in current-track enrichment using attributed Last.fm artist/album context and LRCLIB lyrics
+- Opt-in enrichment using MusicBrainz identity, attributed Wikipedia summaries, and LRCLIB lyrics
 - Provider-aware enrichment caching with atomic request deduplication, unique stale refresh jobs, configurable throttling, exponential backoff, diagnostics, and cache controls
 - Root-scoped folder browsing with guarded relative paths, virtualized large
   listings, indexed-file and recursive folder actions, and subtree scan runs
@@ -1301,9 +1301,9 @@ Last.fm integration.
   album information, and lyrics. (Foundation complete.)
 - Add disabled-by-default settings for online music information and lyrics,
   including provider credentials and connection tests where required. (Opt-in
-  information and lyrics switches complete; Last.fm credentials are reused for
-  read-only context, LRCLIB requires none, and explicit provider checks are
-  available in Settings.)
+  information and lyrics switches complete. MusicBrainz, Wikipedia, and LRCLIB
+  do not need credentials; Settings offers MusicBrainz and LRCLIB checks.
+  Last.fm credentials are used only for scrobbling.)
 - Add a provider-aware PostgreSQL cache, request deduplication, expiry,
   negative caching, stale-while-revalidate behavior where permitted,
   retry/backoff behavior, and rate-limit enforcement. Route every provider
@@ -1316,12 +1316,12 @@ Last.fm integration.
   normalized search is the fallback, and uncertain candidates remain
   unmatched.)
 - Expose local read endpoints for the current artist, album, and track lyrics;
-  never expose provider credentials to Vue. (Track-scoped information,
-  MusicBrainz identity, and lyrics endpoints complete.)
+  never expose provider credentials to Vue. (MusicBrainz identity,
+  Wikipedia summaries, and lyrics endpoints complete.)
 - Add an Info/Lyrics area to the player that handles loading, unavailable,
   ambiguous, stale-cache, and provider-error states without interrupting audio.
-  (Complete for Last.fm artist/album context, MusicBrainz identity, and plain
-  or synchronized LRCLIB lyrics.)
+  (Complete for MusicBrainz identity, Wikipedia artist and album summaries,
+  and plain or synchronized LRCLIB lyrics.)
 - Dispatch enrichment independently after playback starts; never place an
   external request on the playback, seeking, or queue-progression path.
 - First support cached artist/album context and plain lyrics with source
@@ -1899,8 +1899,8 @@ attempt details, and provider errors are implemented. History import and
 now-playing updates remain optional later refinements.
 
 The first online-enrichment milestone and its reliability layer are complete:
-provider-neutral services, opt-in settings, attributed Last.fm and LRCLIB
-content, atomic request deduplication, stale background refresh, configurable
+provider-neutral services, opt-in settings, attributed content, atomic request
+deduplication, stale background refresh, configurable
 request limits, failure backoff, provider checks, and cache management are in
 place without coupling playback to provider availability.
 
@@ -1909,9 +1909,9 @@ complete for the current-playing workflow. It reads retained Picard identifiers
 without requiring a rescan,
 uses conservative exact-name fallback searches, exposes confidence and
 ambiguity explicitly, respects MusicBrainz request pacing, and displays compact
-structured identity alongside Last.fm context. Timestamped LRCLIB lyrics now
+structured identity alongside Wikipedia summaries. Timestamped LRCLIB lyrics now
 follow playback and allow direct seeking while plain lyrics remain the fallback.
-Album details now reuse the cached MusicBrainz and Last.fm results in a tabbed,
+Album details now reuse the cached MusicBrainz and Wikipedia results in a tabbed,
 attributed panel. Artist names open a dedicated page with summary statistics,
 paginated album and track tabs, playback actions, and cached artist context.
 Artist-originated album and track navigation preserves the active tab and both

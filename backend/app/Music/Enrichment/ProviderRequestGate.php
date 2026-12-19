@@ -16,6 +16,7 @@ class ProviderRequestGate
     {
         $this->ensureAvailable($provider);
         $this->pace($provider);
+        $this->ensureAvailable($provider);
 
         $key = "online-enrichment:provider:{$provider}";
         $maximum = max(1, (int) config(

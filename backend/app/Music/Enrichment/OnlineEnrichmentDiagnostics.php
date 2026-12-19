@@ -23,15 +23,11 @@ class OnlineEnrichmentDiagnostics
         }
 
         try {
-            $this->requestGate->run($provider, function () use ($provider): void {
-                if ($provider === 'lrclib') {
-                    $this->lyricsProvider->testConnection();
-
-                    return;
-                }
-
+            if ($provider === 'lrclib') {
+                $this->requestGate->run($provider, fn () => $this->lyricsProvider->testConnection());
+            } else {
                 $this->musicBrainzProvider->testConnection();
-            });
+            }
         } catch (EnrichmentProviderException $exception) {
             return $this->result($provider, 'error', $exception->errorCode);
         }

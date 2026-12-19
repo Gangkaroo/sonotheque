@@ -428,7 +428,7 @@ class OnlineEnrichmentManager
         ?OnlineContentCache $previous,
     ): array {
         try {
-            $content = $this->requestGate->run(
+            $content = $provider === 'musicbrainz' ? $fetch() : $this->requestGate->run(
                 $provider === WikipediaSummaryProvider::KEY ? 'wikimedia' : $provider,
                 $fetch,
             );
@@ -493,7 +493,11 @@ class OnlineEnrichmentManager
         $providerMinutes = $exception->retryAfterSeconds === null
             ? 0
             : (int) ceil($exception->retryAfterSeconds / 60);
-        $retryAfter = now()->addMinutes(max($backoffMinutes, $providerMinutes));
+        $retryAfter = $provider === 'musicbrainz'
+            && $exception->errorCode === 'rate_limited'
+            && $exception->retryAfterSeconds !== null
+            ? now()->addSeconds($exception->retryAfterSeconds)
+            : now()->addMinutes(max($backoffMinutes, $providerMinutes));
 
         if ($this->isStale($previous)) {
             $cache = $this->cache->markFailure(

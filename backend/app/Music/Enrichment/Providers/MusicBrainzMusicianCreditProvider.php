@@ -9,7 +9,6 @@ use App\Music\Enrichment\Data\MusicianCredit;
 use App\Music\Enrichment\Data\MusicianCreditCollection;
 use App\Music\Enrichment\MusicBrainzApiClient;
 use App\Music\Enrichment\MusicBrainzTagIdentifierReader;
-use App\Music\Enrichment\ProviderRequestGate;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 
@@ -31,7 +30,6 @@ class MusicBrainzMusicianCreditProvider
     public function __construct(
         private readonly MusicBrainzApiClient $client,
         private readonly MusicBrainzTagIdentifierReader $tagIdentifiers,
-        private readonly ProviderRequestGate $requestGate,
     ) {
     }
 
@@ -48,16 +46,13 @@ class MusicBrainzMusicianCreditProvider
             return null;
         }
 
-        $release = $this->requestGate->run(
-            'musicbrainz',
-            fn (): ?array => $this->client->lookup('release', $releaseId, [
-                'artist-credits',
-                'artist-rels',
-                'recordings',
-                'release-groups',
-                'url-rels',
-            ]),
-        );
+        $release = $this->client->lookup('release', $releaseId, [
+            'artist-credits',
+            'artist-rels',
+            'recordings',
+            'release-groups',
+            'url-rels',
+        ]);
         if (! is_array($release)) {
             return null;
         }
@@ -192,12 +187,9 @@ class MusicBrainzMusicianCreditProvider
     /** @return Collection<int, array<string, mixed>> */
     private function matchingReleases(Album $album, string $artistName, string $titleQuery): Collection
     {
-        $payload = $this->requestGate->run(
-            'musicbrainz',
-            fn (): array => $this->client->search(
-                'release',
-                'release:'.$titleQuery.' AND artist:'.$this->client->phrase($artistName),
-            ),
+        $payload = $this->client->search(
+            'release',
+            'release:'.$titleQuery.' AND artist:'.$this->client->phrase($artistName),
         );
 
         return collect($this->arrays($payload['releases'] ?? null))

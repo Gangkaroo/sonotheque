@@ -10,6 +10,7 @@ use App\Models\ApplicationSetting;
 use App\Models\Artist;
 use App\Models\Library;
 use App\Models\MediaFile;
+use App\Models\OnlineContentCache;
 use App\Models\Track;
 use App\Music\Enrichment\Data\LyricsLookup;
 use App\Music\Enrichment\EnrichmentProviderException;
@@ -134,6 +135,53 @@ class OnlineEnrichmentReliabilityTest extends TestCase
         }
 
         $this->assertSame(1, $requests);
+    }
+
+    public function test_musicbrainz_album_fallback_search_consumes_its_own_request_budget(): void
+    {
+        [$track] = $this->createTrackAndLookup();
+        ApplicationSetting::current()->update(['online_information_enabled' => true]);
+        config([
+            'sonotheque.enrichment.providers.musicbrainz.minimum_interval_ms' => 0,
+            'sonotheque.enrichment.providers.musicbrainz.max_requests_per_minute' => 1,
+        ]);
+        Cache::forget('online-enrichment:provider:musicbrainz:cooldown-until');
+        RateLimiter::clear('online-enrichment:provider:musicbrainz');
+        Http::fake(['*musicbrainz.org*' => Http::response(['release-groups' => []])]);
+
+        $result = app(OnlineEnrichmentManager::class)->albumIdentityForTrack($track);
+
+        $this->assertSame('rate_limited', $result['errorCode']);
+        Http::assertSentCount(1);
+    }
+
+    public function test_musicbrainz_album_lookup_recovers_after_the_provider_cooldown(): void
+    {
+        [$track] = $this->createTrackAndLookup();
+        ApplicationSetting::current()->update(['online_information_enabled' => true]);
+        $this->freezeSecond();
+        config(['sonotheque.enrichment.providers.musicbrainz.minimum_interval_ms' => 0]);
+        Cache::forget('online-enrichment:provider:musicbrainz:cooldown-until');
+        RateLimiter::clear('online-enrichment:provider:musicbrainz');
+        Http::fakeSequence('*musicbrainz.org*')
+            ->push([], 503, ['Retry-After' => '25'])
+            ->push(['release-groups' => [[
+                'id' => '18d5d0ca-1107-4df2-9d51-df1c5fe57490',
+                'title' => 'Example Album',
+                'artist-credit' => [['name' => 'Example Artist']],
+                'score' => 100,
+            ]]]);
+        $manager = app(OnlineEnrichmentManager::class);
+
+        $this->assertSame('rate_limited', $manager->albumIdentityForTrack($track)['errorCode']);
+        $entry = OnlineContentCache::query()->where('provider', 'musicbrainz')->sole();
+        $this->assertTrue($entry->retry_after?->equalTo(now()->addSeconds(25)));
+        $this->assertSame('rate_limited', $manager->albumIdentityForTrack($track)['errorCode']);
+        Http::assertSentCount(1);
+
+        $this->travel(26)->seconds();
+        $this->assertSame('ready', $manager->albumIdentityForTrack($track)['status']);
+        Http::assertSentCount(2);
     }
 
     public function test_failed_background_refresh_keeps_stale_content_and_records_backoff(): void

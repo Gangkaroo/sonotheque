@@ -472,10 +472,11 @@ or an album or artist detail page. Successful results are cached for 30 days, re
 content for another 7 days while a unique background refresh runs, and missing
 results are cached for 24 hours. Repeated failures use exponential backoff.
 Atomic cache locks deduplicate concurrent misses, while configurable
-provider-specific request limits prevent bursts. MusicBrainz requests are also
-paced through one shared gate at least 1.5 seconds apart by default. A remote
-rate-limit response starts a provider-wide cooldown so concurrent enrichment
-jobs do not keep contacting MusicBrainz. Playback, seeking, and queue progression
+provider-specific request limits prevent bursts. Each MusicBrainz HTTP request,
+including fallback searches, shares the same pacing gate (1.5 seconds by
+default). A rate-limit response starts a provider-wide cooldown, and a cached
+lookup can be retried after that window rather than waiting for the longer
+generic failure backoff. Playback, seeking, and queue progression
 never wait for background refreshes.
 
 Settings > Connections provides explicit MusicBrainz and LRCLIB connection checks,

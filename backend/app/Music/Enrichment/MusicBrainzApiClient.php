@@ -9,29 +9,31 @@ use Illuminate\Support\Str;
 
 class MusicBrainzApiClient
 {
+    public function __construct(private readonly ProviderRequestGate $requestGate)
+    {
+    }
+
     /** @return array<string, mixed>|null */
     public function lookup(string $entity, string $identifier, array $includes = []): ?array
     {
-        $response = $this->request("{$entity}/{$identifier}", array_filter([
-            'fmt' => 'json',
-            'inc' => $includes === [] ? null : implode('+', $includes),
-        ]));
+        return $this->requestGate->run('musicbrainz', function () use ($entity, $identifier, $includes): ?array {
+            $response = $this->request("{$entity}/{$identifier}", array_filter([
+                'fmt' => 'json',
+                'inc' => $includes === [] ? null : implode('+', $includes),
+            ]));
 
-        if ($response->status() === 404) {
-            return null;
-        }
-
-        return $this->payload($response);
+            return $response->status() === 404 ? null : $this->payload($response);
+        });
     }
 
     /** @return array<string, mixed> */
     public function search(string $entity, string $query, int $limit = 3): array
     {
-        return $this->payload($this->request($entity, [
+        return $this->requestGate->run('musicbrainz', fn (): array => $this->payload($this->request($entity, [
             'fmt' => 'json',
             'query' => $query,
             'limit' => max(1, min(10, $limit)),
-        ]));
+        ])));
     }
 
     public function phrase(string $value): string
