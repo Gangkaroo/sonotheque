@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-19
+
+- Suggest existing purchase stores when adding or editing an album copy, while
+  allowing new stores to be entered. Migrate existing purchase sources to shared
+  store records and merge names that differ only by case or surrounding spaces.
+- Refresh PHP and frontend dependencies within their current major versions,
+  including Laravel, API Platform, getID3, Vue, Vuetify, and DOMPurify.
+- Add searchable favorites with catalog ordering, compact album ratings, and
+  album thumbnails across track browsing, playlists, history, and track details.
+- Load history tabs on demand, render rows in batches, and use consistent
+  pagination across all three tabs.
+- Add keyboard and touch reordering menus for playlists and the queue while
+  retaining drag-and-drop. Add a skip link and respect reduced-motion preferences
+  in playlist jumps, assistant scrolling, and the player's seek-loading indicator.
+- Keep playlist navigation from being interrupted by pending searches, ignore
+  stale favorites responses, and clarify the album playlist export path.
+- Retry transient audio-file open failures during metadata edits without
+  retrying writes, and report when a file remains busy.
+
 ## 0.5.2 - 2026-11-02
 
 - Supersede the unpublished 0.5.0 and 0.5.1 candidates without rewriting their tags.
