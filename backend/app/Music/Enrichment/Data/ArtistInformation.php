@@ -7,7 +7,6 @@ final readonly class ArtistInformation
     /** @param list<string> $tags */
     public function __construct(
         public string $name,
-        public ?string $biography,
         public ?string $country,
         public ?string $activeFrom,
         public ?string $activeTo,
@@ -24,7 +23,6 @@ final readonly class ArtistInformation
     {
         return [
             'name' => $this->name,
-            'biography' => $this->biography,
             'country' => $this->country,
             'activeFrom' => $this->activeFrom,
             'activeTo' => $this->activeTo,

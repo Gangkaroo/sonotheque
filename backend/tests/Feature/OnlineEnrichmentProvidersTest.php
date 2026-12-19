@@ -2,12 +2,10 @@
 
 namespace Tests\Feature;
 
-use App\Models\ApplicationSetting;
 use App\Music\Enrichment\AmbiguousEnrichmentMatchException;
 use App\Music\Enrichment\Data\AlbumLookup;
 use App\Music\Enrichment\Data\ArtistLookup;
 use App\Music\Enrichment\Data\LyricsLookup;
-use App\Music\Enrichment\Providers\LastFmInformationProvider;
 use App\Music\Enrichment\Providers\LrclibLyricsProvider;
 use App\Music\Enrichment\Providers\MusicBrainzInformationProvider;
 use App\Music\Enrichment\Providers\WikimediaArtistImageProvider;
@@ -18,52 +16,6 @@ use Tests\TestCase;
 class OnlineEnrichmentProvidersTest extends TestCase
 {
     use RefreshDatabase;
-
-    public function test_lastfm_normalizes_artist_and_album_information(): void
-    {
-        ApplicationSetting::current()->update(['lastfm_api_key' => 'test-key']);
-        Http::fakeSequence()
-            ->push([
-                'artist' => [
-                    'name' => 'Example Artist',
-                    'mbid' => 'artist-mbid',
-                    'url' => 'https://www.last.fm/music/Example+Artist',
-                    'tags' => ['tag' => [['name' => 'Rock'], ['name' => 'Indie']]],
-                    'bio' => [
-                        'summary' => '<p>A short biography.</p> Read more on Last.fm',
-                        'content' => '<p>An example biography.</p> Read more on Last.fm',
-                    ],
-                ],
-            ])
-            ->push([
-                'album' => [
-                    'name' => 'Example Album',
-                    'artist' => 'Example Artist',
-                    'mbid' => 'album-mbid',
-                    'url' => 'https://www.last.fm/music/Example+Artist/Example+Album',
-                    'tags' => ['tag' => ['name' => 'Alternative']],
-                    'wiki' => [
-                        'summary' => '<b>A short album summary.</b>',
-                        'content' => '<b>An album summary.</b>',
-                    ],
-                ],
-            ]);
-
-        $provider = app(LastFmInformationProvider::class);
-        $artist = $provider->fetchArtist(new ArtistLookup(1, 'Example Artist', language: 'de'));
-        $album = $provider->fetchAlbum(new AlbumLookup(2, 'Example Album', 'Example Artist', language: 'de'));
-
-        $this->assertSame('An example biography.', $artist?->biography);
-        $this->assertSame(['Rock', 'Indie'], $artist?->tags);
-        $this->assertSame('An album summary.', $album?->summary);
-        $this->assertSame(['Alternative'], $album?->tags);
-
-        Http::assertSent(fn ($request): bool => $request['method'] === 'artist.getInfo'
-            && $request['lang'] === 'de'
-            && $request['api_key'] === 'test-key');
-        Http::assertSent(fn ($request): bool => $request['method'] === 'album.getInfo'
-            && $request['album'] === 'Example Album');
-    }
 
     public function test_wikimedia_resolves_an_attributed_artist_image_by_musicbrainz_id(): void
     {

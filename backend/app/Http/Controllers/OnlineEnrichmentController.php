@@ -17,18 +17,6 @@ class OnlineEnrichmentController extends Controller
     {
     }
 
-    public function information(Request $request, Track $track): JsonResponse
-    {
-        $validated = $request->validate([
-            'language' => ['sometimes', 'string', 'in:de,en'],
-        ]);
-
-        return response()->json($this->enrichment->informationForTrack(
-            $track,
-            $validated['language'] ?? 'en',
-        ));
-    }
-
     public function lyrics(Track $track): JsonResponse
     {
         return response()->json($this->enrichment->lyricsForTrack($track));

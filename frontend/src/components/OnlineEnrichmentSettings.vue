@@ -104,24 +104,6 @@ function providerResultColor(provider: OnlineEnrichmentProvider) {
           <div class="provider-check">
             <v-btn
               prepend-icon="mdi-lan-connect"
-              :loading="enrichment.testingProvider === 'lastfm'"
-              variant="tonal"
-              @click="enrichment.testProvider('lastfm')"
-            >
-              {{ t('settings.testLastFm') }}
-            </v-btn>
-            <v-chip
-              v-if="enrichment.providerTests.lastfm"
-              :color="providerResultColor('lastfm')"
-              size="small"
-              variant="tonal"
-            >
-              {{ providerResultText('lastfm') }}
-            </v-chip>
-          </div>
-          <div class="provider-check">
-            <v-btn
-              prepend-icon="mdi-lan-connect"
               :loading="enrichment.testingProvider === 'musicbrainz'"
               variant="tonal"
               @click="enrichment.testProvider('musicbrainz')"

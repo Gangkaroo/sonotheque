@@ -61,7 +61,6 @@ class MusicBrainzInformationProvider implements AlbumInformationProvider, Artist
 
         return new ArtistInformation(
             name: $artist['name'],
-            biography: null,
             country: $this->text($artist['country'] ?? $artist['area']['name'] ?? null),
             activeFrom: $this->text($lifeSpan['begin'] ?? null),
             activeTo: $this->text($lifeSpan['end'] ?? null),
@@ -136,7 +135,6 @@ class MusicBrainzInformationProvider implements AlbumInformationProvider, Artist
         return new AlbumInformation(
             title: $album['title'],
             artistName: $this->artistCredit($album) ?? $lookup->artistName,
-            summary: null,
             releaseDate: $this->text($album['date'] ?? $album['first-release-date'] ?? null),
             label: $recordLabels[0]['name'] ?? null,
             releaseType: $types === [] ? null : implode(' / ', $types),

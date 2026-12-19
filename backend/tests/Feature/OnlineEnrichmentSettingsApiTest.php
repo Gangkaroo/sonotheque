@@ -76,8 +76,7 @@ class OnlineEnrichmentSettingsApiTest extends TestCase
         ], 404)]);
 
         $this->postJson('/api/settings/online-enrichment/providers/lastfm/test')
-            ->assertOk()
-            ->assertJsonPath('status', 'not_configured');
+            ->assertNotFound();
         $this->postJson('/api/settings/online-enrichment/providers/lrclib/test')
             ->assertOk()
             ->assertJsonPath('status', 'available');

@@ -41,11 +41,53 @@ describe('player enrichment panels', () => {
     await wrapper.setProps({ active: true })
     await flushPromises()
 
-    expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(expect.arrayContaining([
-      '/api/enrichment/tracks/7/information?language=en',
-      '/api/enrichment/tracks/7/identity',
-    ]))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/enrichment/tracks/7/identity')
+  })
+
+  it('renders MusicBrainz artist and album details with external source buttons', async () => {
+    const artistUrl = 'https://musicbrainz.org/artist/5b11f4ce-a62d-471e-81fc-a69a8278c7da'
+    const albumUrl = 'https://musicbrainz.org/release/18d5d0ca-1107-4df2-9d51-df1c5fe57490'
+    const ready = { status: 'ready', cached: true, stale: false }
+    const attribution = { provider: 'musicbrainz', label: 'MusicBrainz' }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({
+      artist: {
+        ...ready,
+        data: {
+          name: 'Matched Artist',
+          country: 'DE',
+          attribution: { ...attribution, sourceUrl: artistUrl },
+        },
+      },
+      album: {
+        ...ready,
+        data: {
+          title: 'Matched Album',
+          releaseDate: '2000-01-01',
+          label: 'Example Records',
+          attribution: { ...attribution, sourceUrl: albumUrl },
+        },
+      },
+    })))
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const wrapper = mount(PlayerInformationPanel, {
+      props: { active: true, albumTitle: 'Local Album', artistName: 'Local Artist', trackId: 7 },
+      global: { plugins: [createPinia(), i18n, vuetify] },
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Matched Artist')
+    expect(wrapper.text()).toContain('Origin: DE')
+    expect(wrapper.text()).toContain('Matched Album')
+    expect(wrapper.text()).toContain('Released: 2000-01-01')
+    expect(wrapper.text()).toContain('Label: Example Records')
+
+    const sources = wrapper.findAll('button').filter((button) => button.text() === 'MusicBrainz')
+    expect(sources).toHaveLength(2)
+    await sources[0]!.trigger('click')
+    await sources[1]!.trigger('click')
+    expect(open).toHaveBeenNthCalledWith(1, artistUrl, '_blank', 'noopener,noreferrer')
+    expect(open).toHaveBeenNthCalledWith(2, albumUrl, '_blank', 'noopener,noreferrer')
   })
 
   it('renders synchronized lyrics and emits a seek request', async () => {

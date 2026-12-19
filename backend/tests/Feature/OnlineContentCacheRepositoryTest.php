@@ -18,7 +18,6 @@ class OnlineContentCacheRepositoryTest extends TestCase
         $repository = $this->app->make(OnlineContentCacheRepository::class);
         $lookup = new ArtistLookup(10, 'Example Artist', [
             'musicbrainz' => 'mbid',
-            'lastfm' => 'lastfm-name',
         ]);
 
         $stored = $repository->store(
@@ -26,7 +25,7 @@ class OnlineContentCacheRepositoryTest extends TestCase
             type: OnlineContentType::Artist,
             lookup: $lookup,
             status: OnlineContentStatus::Ready,
-            payload: ['biography' => 'Artist biography'],
+            payload: ['country' => 'DE'],
             expiresAt: now()->addDay(),
             staleUntil: now()->addDays(2),
             providerReference: 'provider-artist-id',
@@ -38,7 +37,7 @@ class OnlineContentCacheRepositoryTest extends TestCase
         $this->assertTrue($stored->is($found));
         $this->assertSame(OnlineContentType::Artist, $found->resource_type);
         $this->assertSame(OnlineContentStatus::Ready, $found->status);
-        $this->assertSame(['biography' => 'Artist biography'], $found->payload);
+        $this->assertSame(['country' => 'DE'], $found->payload);
         $this->assertSame('provider-artist-id', $found->provider_reference);
         $this->assertNotNull($found->expires_at);
     }
@@ -48,10 +47,10 @@ class OnlineContentCacheRepositoryTest extends TestCase
         $repository = $this->app->make(OnlineContentCacheRepository::class);
         $first = new ArtistLookup(10, 'Example Artist', [
             'musicbrainz' => 'mbid',
-            'lastfm' => 'lastfm-name',
+            'wikidata' => 'Q123',
         ]);
         $second = new ArtistLookup(10, 'Example Artist', [
-            'lastfm' => 'lastfm-name',
+            'wikidata' => 'Q123',
             'musicbrainz' => 'mbid',
         ]);
 

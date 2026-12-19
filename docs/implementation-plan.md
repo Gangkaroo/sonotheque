@@ -102,7 +102,7 @@ The implemented release baseline and active roadmap include:
 - Optional Last.fm scrobbling with asynchronous retries and a filterable
   delivery log
 - Optional cached artist, album, identity, portrait, and lyrics enrichment
-  through Last.fm, MusicBrainz, Wikidata, Wikimedia Commons, and LRCLIB
+  through MusicBrainz, Wikidata, Wikimedia Commons, and LRCLIB
 - Disabled-by-default local audio analysis and musical similarity
   recommendations using versioned pretrained models, reusable background
   analysis, pgvector HNSW neighbour search, a persisted CPU/CUDA method
@@ -459,8 +459,9 @@ Provider roles should remain replaceable:
 
 - Use MusicBrainz IDs from file tags when available and MusicBrainz search as a
   fallback for structured artist, release, and recording identity.
-- Reuse the optional Last.fm connection for artist biographies, album
-  descriptions, tags, and related context where its API provides them.
+- Use MusicBrainz for the player Info panel and the online details on album
+  and artist pages. Keep the optional Last.fm connection for scrobbling.
+  Richer descriptions from another source are a separate follow-up.
 - Start lyrics support with a provider that offers an official display API,
   such as LRCLIB for plain and synchronized lyrics. Do not scrape lyrics sites.
 - Keep commercial or restricted providers behind the same interfaces and only
@@ -1328,7 +1329,7 @@ Last.fm integration.
   back to plain lyrics when timestamps are unavailable.)
 - Add fake-provider tests for matching, caching, disabled settings, throttling,
   provider failure, and prevention of outbound requests when enrichment is off.
-  (Complete for Last.fm, MusicBrainz, and LRCLIB, including tagged and searched
+  (Complete for MusicBrainz and LRCLIB, including tagged and searched
   identity matches, ambiguity, lock contention, and stale refresh behavior.)
 - Extend cached enrichment to detail pages after the current-playing workflow
   is stable. (Complete for album details with separate album/artist tabs and

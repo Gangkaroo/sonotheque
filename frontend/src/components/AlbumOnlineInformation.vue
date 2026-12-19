@@ -11,7 +11,6 @@ import type {
   EnrichmentResult,
   EnrichmentStatus,
   TrackIdentity,
-  TrackInformation,
 } from '@/stores/onlineEnrichment'
 import { openExternalUrl } from '@/utils/externalLinks'
 import type { MusicBrainzReleaseCandidate } from '@/types/musicianCredits'
@@ -30,10 +29,9 @@ const emit = defineEmits<{
   artistImage: [url: string | null]
   artistCountry: [country: string | null]
 }>()
-const { locale, t } = useI18n()
+const { t } = useI18n()
 const activeTab = ref<'album' | 'artist' | 'musicians'>(props.content === 'artist' ? 'artist' : 'album')
 const identity = ref<TrackIdentity | null>(null)
-const information = ref<TrackInformation | null>(null)
 const artistImage = ref<EnrichmentResult<ArtistImageInformation> | null>(null)
 const musicians = ref<AlbumMusicianResult | null>(null)
 const loading = ref(false)
@@ -43,8 +41,6 @@ const selectedMusicianReleaseId = ref<string | null>(null)
 const resolvingMusicianRelease = ref(false)
 const musicianReleaseError = ref<string | null>(null)
 const error = ref<string | null>(null)
-const albumExpanded = ref(false)
-const artistExpanded = ref(false)
 let requestId = 0
 let musiciansPoll: ReturnType<typeof setTimeout> | null = null
 
@@ -96,26 +92,20 @@ const isVisible = computed(() => {
   if (loading.value || error.value) return true
 
   const statuses = props.content === 'artist'
-    ? [identity.value?.artist.status, information.value?.artist.status]
+    ? [identity.value?.artist.status]
     : [
         identity.value?.album.status,
         identity.value?.artist.status,
-        information.value?.album.status,
-        information.value?.artist.status,
         musicians.value?.status,
       ]
 
   return statuses.some((status) => status && !['disabled', 'not_configured', 'not_found'].includes(status))
 })
-const albumDescription = computed(() => information.value?.album.data?.summary ?? '')
-const artistDescription = computed(() => information.value?.artist.data?.biography ?? '')
-const albumDescriptionIsLong = computed(() => albumDescription.value.length > 500)
-const artistDescriptionIsLong = computed(() => artistDescription.value.length > 500)
 const musicianReleaseCandidates = computed(() => musicians.value?.data?.candidateReleases ?? [])
 
 watch(
-  [() => props.trackId, () => props.albumId, () => locale.value],
-  ([trackId, albumId, language]) => void load(trackId, albumId, language),
+  [() => props.trackId, () => props.albumId],
+  ([trackId, albumId]) => void load(trackId, albumId),
   { immediate: true },
 )
 
@@ -125,7 +115,7 @@ watch(() => props.content, (content) => {
   activeTab.value = content === 'artist' ? 'artist' : 'album'
 })
 
-async function load(trackId: number, albumId: number | undefined, language: string) {
+async function load(trackId: number, albumId: number | undefined) {
   const request = ++requestId
   clearMusiciansPoll()
   loading.value = true
@@ -136,20 +126,12 @@ async function load(trackId: number, albumId: number | undefined, language: stri
   musicianReleaseError.value = null
   emit('artistImage', null)
   emit('artistCountry', null)
-  albumExpanded.value = false
-  artistExpanded.value = false
 
   try {
-    const [nextIdentity, nextInformation] = await Promise.all([
-      apiRequest<TrackIdentity>(`/enrichment/tracks/${trackId}/identity`),
-      apiRequest<TrackInformation>(
-        `/enrichment/tracks/${trackId}/information?language=${encodeURIComponent(language)}`,
-      ),
-    ])
+    const nextIdentity = await apiRequest<TrackIdentity>(`/enrichment/tracks/${trackId}/identity`)
     if (request !== requestId) return
 
     identity.value = nextIdentity
-    information.value = nextInformation
     emit(
       'artistCountry',
       ready(nextIdentity.artist) ? nextIdentity.artist.data.country ?? null : null,
@@ -347,7 +329,7 @@ async function resolveMusicianRelease() {
       <v-window-item v-if="props.content === 'all'" value="album">
         <v-card-text>
           <v-alert
-            v-if="identity?.album.stale || information?.album.stale"
+            v-if="identity?.album.stale"
             class="mb-4"
             density="compact"
             icon="mdi-cached"
@@ -382,35 +364,8 @@ async function resolveMusicianRelease() {
             {{ stateText(identity.album.status) }}
           </v-alert>
 
-          <template v-if="albumDescription">
-            <p class="online-information-copy" :class="{ 'online-information-copy--collapsed': albumDescriptionIsLong && !albumExpanded }">
-              {{ albumDescription }}
-            </p>
-            <v-btn
-              v-if="albumDescriptionIsLong"
-              class="mt-1 px-0"
-              :append-icon="albumExpanded ? 'mdi-chevron-up' : 'mdi-chevron-down'"
-              size="small"
-              variant="text"
-              @click="albumExpanded = !albumExpanded"
-            >
-              {{ albumExpanded ? t('player.showLess') : t('player.showMore') }}
-            </v-btn>
-          </template>
-          <div v-if="ready(information?.album) && information.album.data.tags.length" class="d-flex flex-wrap ga-2 mt-4">
-            <v-chip v-for="tag in information.album.data.tags" :key="tag" size="small" variant="tonal">{{ tag }}</v-chip>
-          </div>
-          <v-btn
-            v-if="ready(information?.album) && information.album.data.attribution.sourceUrl"
-            class="mt-4 px-0"
-            append-icon="mdi-open-in-new"
-            variant="text"
-            @click="openExternalUrl(information.album.data.attribution.sourceUrl)"
-          >
-            {{ t('player.source', { source: information.album.data.attribution.label }) }}
-          </v-btn>
-          <div v-else-if="!ready(identity?.album) && !ready(information?.album)" class="text-medium-emphasis">
-            {{ stateText(information?.album.status ?? identity?.album.status, information?.album.errorCode ?? identity?.album.errorCode) }}
+          <div v-if="!ready(identity?.album) && identity?.album.status !== 'ambiguous'" class="text-medium-emphasis">
+            {{ stateText(identity?.album.status, identity?.album.errorCode) }}
           </div>
         </v-card-text>
       </v-window-item>
@@ -418,7 +373,7 @@ async function resolveMusicianRelease() {
       <v-window-item value="artist">
         <v-card-text>
           <v-alert
-            v-if="identity?.artist.stale || information?.artist.stale"
+            v-if="identity?.artist.stale"
             class="mb-4"
             density="compact"
             icon="mdi-cached"
@@ -450,33 +405,6 @@ async function resolveMusicianRelease() {
             {{ stateText(identity.artist.status) }}
           </v-alert>
 
-          <template v-if="artistDescription">
-            <p class="online-information-copy" :class="{ 'online-information-copy--collapsed': artistDescriptionIsLong && !artistExpanded }">
-              {{ artistDescription }}
-            </p>
-            <v-btn
-              v-if="artistDescriptionIsLong"
-              class="mt-1 px-0"
-              :append-icon="artistExpanded ? 'mdi-chevron-up' : 'mdi-chevron-down'"
-              size="small"
-              variant="text"
-              @click="artistExpanded = !artistExpanded"
-            >
-              {{ artistExpanded ? t('player.showLess') : t('player.showMore') }}
-            </v-btn>
-          </template>
-          <div v-if="ready(information?.artist) && information.artist.data.tags.length" class="d-flex flex-wrap ga-2 mt-4">
-            <v-chip v-for="tag in information.artist.data.tags" :key="tag" size="small" variant="tonal">{{ tag }}</v-chip>
-          </div>
-          <v-btn
-            v-if="ready(information?.artist) && information.artist.data.attribution.sourceUrl"
-            class="mt-4 px-0"
-            append-icon="mdi-open-in-new"
-            variant="text"
-            @click="openExternalUrl(information.artist.data.attribution.sourceUrl)"
-          >
-            {{ t('player.source', { source: information.artist.data.attribution.label }) }}
-          </v-btn>
           <div v-if="ready(artistImage)" class="artist-image-attribution d-flex flex-wrap align-center ga-2 mt-4">
             <v-icon icon="mdi-camera-outline" size="small" />
             <span class="text-caption">
@@ -501,8 +429,8 @@ async function resolveMusicianRelease() {
               {{ artistImage.data.licenseName }}
             </v-btn>
           </div>
-          <div v-else-if="!ready(identity?.artist) && !ready(information?.artist)" class="text-medium-emphasis">
-            {{ stateText(information?.artist.status ?? identity?.artist.status, information?.artist.errorCode ?? identity?.artist.errorCode) }}
+          <div v-if="!ready(identity?.artist) && identity?.artist.status !== 'ambiguous'" class="text-medium-emphasis">
+            {{ stateText(identity?.artist.status, identity?.artist.errorCode) }}
           </div>
         </v-card-text>
       </v-window-item>
@@ -645,18 +573,7 @@ async function resolveMusicianRelease() {
   text-decoration: underline;
 }
 
-.online-information-copy {
-  line-height: 1.65;
-  margin: 0;
-  white-space: pre-wrap;
-}
 
-.online-information-copy--collapsed {
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 8;
-  display: -webkit-box;
-  overflow: hidden;
-}
 
 .artist-image-attribution {
   color: rgb(var(--v-theme-on-surface-variant));

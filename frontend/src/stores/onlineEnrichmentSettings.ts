@@ -19,11 +19,11 @@ export interface OnlineEnrichmentCacheSummary {
 
 export interface ProviderTestResult {
   provider: OnlineEnrichmentProvider
-  status: 'available' | 'error' | 'not_configured'
+  status: 'available' | 'error'
   errorCode?: string | null
 }
 
-export type OnlineEnrichmentProvider = 'lastfm' | 'lrclib' | 'musicbrainz'
+export type OnlineEnrichmentProvider = 'lrclib' | 'musicbrainz'
 
 export interface MusicianBackfillCoverage {
   checkedAlbums: number

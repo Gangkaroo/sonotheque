@@ -26,7 +26,7 @@ class OnlineEnrichmentApiTest extends TestCase
         $track = $this->createTrack();
         Http::fake();
 
-        $this->getJson("/api/enrichment/tracks/{$track->id}/information")
+        $this->getJson("/api/enrichment/tracks/{$track->id}/identity")
             ->assertOk()
             ->assertJsonPath('artist.status', 'disabled')
             ->assertJsonPath('album.status', 'disabled');
@@ -39,31 +39,30 @@ class OnlineEnrichmentApiTest extends TestCase
 
     public function test_enrichment_is_normalized_and_reused_from_the_cache(): void
     {
-        $track = $this->createTrack();
+        config(['sonotheque.enrichment.providers.musicbrainz.minimum_interval_ms' => 0]);
+        $track = $this->createTrack([
+            'comments' => [
+                'musicbrainz_albumartistid' => ['5b11f4ce-a62d-471e-81fc-a69a8278c7da'],
+                'musicbrainz_albumid' => ['18d5d0ca-1107-4df2-9d51-df1c5fe57490'],
+            ],
+        ]);
         ApplicationSetting::current()->update([
             'lastfm_api_key' => 'test-key',
             'online_information_enabled' => true,
             'online_lyrics_enabled' => true,
         ]);
-        Http::fake([
-            '*audioscrobbler.com*' => Http::sequence()
-                ->push([
-                    'artist' => [
-                        'name' => 'Example Artist',
-                        'url' => 'https://www.last.fm/music/Example+Artist',
-                        'bio' => ['summary' => 'Biography'],
-                        'tags' => ['tag' => []],
-                    ],
-                ])
-                ->push([
-                    'album' => [
-                        'name' => 'Example Album',
-                        'artist' => 'Example Artist',
-                        'url' => 'https://www.last.fm/music/Example+Artist/Example+Album',
-                        'wiki' => ['summary' => 'Summary'],
-                        'tags' => ['tag' => []],
-                    ],
-                ]),
+        Http::preventStrayRequests()->fake([
+            '*musicbrainz.org*/artist/*' => Http::response([
+                'id' => '5b11f4ce-a62d-471e-81fc-a69a8278c7da',
+                'name' => 'Example Artist',
+                'country' => 'DE',
+            ]),
+            '*musicbrainz.org*/release/*' => Http::response([
+                'id' => '18d5d0ca-1107-4df2-9d51-df1c5fe57490',
+                'title' => 'Example Album',
+                'artist-credit' => [['name' => 'Example Artist']],
+                'date' => '2000-01-01',
+            ]),
             '*lrclib.net*' => Http::response([
                 'id' => 99,
                 'instrumental' => false,
@@ -72,14 +71,15 @@ class OnlineEnrichmentApiTest extends TestCase
             ]),
         ]);
 
-        $informationUrl = "/api/enrichment/tracks/{$track->id}/information?language=en";
-        $this->getJson($informationUrl)
+        $this->getJson("/api/enrichment/tracks/{$track->id}/identity")
             ->assertOk()
             ->assertJsonPath('artist.status', 'ready')
             ->assertJsonPath('artist.cached', false)
-            ->assertJsonPath('artist.data.biography', 'Biography')
-            ->assertJsonPath('album.data.summary', 'Summary');
-        $this->getJson($informationUrl)
+            ->assertJsonPath('artist.data.attribution.label', 'MusicBrainz')
+            ->assertJsonPath('artist.data.country', 'DE')
+            ->assertJsonPath('album.status', 'ready')
+            ->assertJsonPath('album.data.releaseDate', '2000-01-01');
+        $this->getJson("/api/enrichment/tracks/{$track->id}/identity")
             ->assertOk()
             ->assertJsonPath('artist.cached', true)
             ->assertJsonPath('album.cached', true);

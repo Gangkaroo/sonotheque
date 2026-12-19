@@ -145,9 +145,6 @@ return [
         'image_max_bytes' => (int) env('ENRICHMENT_IMAGE_MAX_BYTES', 8 * 1024 * 1024),
         'image_max_pixels' => (int) env('ENRICHMENT_IMAGE_MAX_PIXELS', 40_000_000),
         'providers' => [
-            'lastfm' => [
-                'max_requests_per_minute' => (int) env('LASTFM_ENRICHMENT_REQUESTS_PER_MINUTE', 30),
-            ],
             'lrclib' => [
                 'max_requests_per_minute' => (int) env('LRCLIB_REQUESTS_PER_MINUTE', 60),
             ],

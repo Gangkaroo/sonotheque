@@ -453,10 +453,9 @@ storage.
 ## Online Information And Lyrics
 
 Settings > Connections contains separate opt-in switches for artist/album
-information and lyrics. Artist and album context uses the configured Last.fm
-API key; authorizing a Last.fm user session is not required for these read-only
-requests. MusicBrainz adds structured artist and release identity without
-credentials. It prefers MusicBrainz identifiers already retained from file
+information and lyrics. MusicBrainz provides structured artist and release
+details without credentials. Last.fm is separate and is used for scrobbling.
+MusicBrainz prefers identifiers already retained from file
 tags and falls back to strict exact-name matching; ambiguous results are left
 unattached. Lyrics use LRCLIB and require no API credentials. Timestamped lyrics
 follow the local playback position and each displayed line can be used to seek;
@@ -473,12 +472,12 @@ rate-limit response starts a provider-wide cooldown so concurrent enrichment
 jobs do not keep contacting MusicBrainz. Playback, seeking, and queue progression
 never wait for background refreshes.
 
-Settings > Connections provides explicit Last.fm, MusicBrainz, and LRCLIB connection checks,
+Settings > Connections provides explicit MusicBrainz and LRCLIB connection checks,
 cache statistics, and a confirmation-protected action that clears only online
 enrichment entries. Connection checks run only when clicked and use fixed test
 values rather than the currently playing track. Cache durations, lock timing,
 request limits, and LRCLIB connection settings can be adjusted with the
-`ENRICHMENT_*`, `LASTFM_ENRICHMENT_*`, `MUSICBRAINZ_*`, and `LRCLIB_*` values documented in
+`ENRICHMENT_*`, `MUSICBRAINZ_*`, and `LRCLIB_*` values documented in
 `backend/.env.example`.
 
 The same page provides an optional musician-credit backfill for all enabled

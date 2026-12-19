@@ -13,7 +13,6 @@ use App\Music\Enrichment\Contracts\CacheableLookup;
 use App\Music\Enrichment\Data\AlbumLookup;
 use App\Music\Enrichment\Data\ArtistLookup;
 use App\Music\Enrichment\Data\LyricsLookup;
-use App\Music\Enrichment\Providers\LastFmInformationProvider;
 use App\Music\Enrichment\Providers\LrclibLyricsProvider;
 use App\Music\Enrichment\Providers\MusicBrainzInformationProvider;
 use App\Music\Enrichment\Providers\WikimediaArtistImageProvider;
@@ -23,8 +22,6 @@ use InvalidArgumentException;
 
 class OnlineEnrichmentManager
 {
-    private const LASTFM_CACHE_VARIANT = 'full-description-v1';
-
     private const MUSICBRAINZ_ALBUM_CACHE_VARIANT = 'punctuation-tolerant-labels-v3';
 
     private const MUSICBRAINZ_RELEASE_LABEL_CACHE_VARIANT = 'exact-release-labels-v1';
@@ -33,7 +30,6 @@ class OnlineEnrichmentManager
         private readonly OnlineContentCacheRepository $cache,
         private readonly ProviderRequestGate $requestGate,
         private readonly MusicBrainzTagIdentifierReader $musicBrainzTags,
-        private readonly LastFmInformationProvider $informationProvider,
         private readonly MusicBrainzInformationProvider $identityProvider,
         private readonly LrclibLyricsProvider $lyricsProvider,
         private readonly WikimediaArtistImageProvider $artistImageProvider,
@@ -162,74 +158,6 @@ class OnlineEnrichmentManager
             $albumLookup,
             fn () => $this->identityProvider->fetchAlbum($albumLookup),
         );
-    }
-
-    /** @return array{artist: array<string, mixed>, album: array<string, mixed>} */
-    public function informationForTrack(Track $track, string $language): array
-    {
-        $settings = ApplicationSetting::current();
-        if (! $settings->online_information_enabled) {
-            return [
-                'artist' => $this->state('disabled'),
-                'album' => $this->state('disabled'),
-            ];
-        }
-
-        if (blank($settings->lastfm_api_key)) {
-            return [
-                'artist' => $this->state('not_configured', $this->informationProvider->key()),
-                'album' => $this->state('not_configured', $this->informationProvider->key()),
-            ];
-        }
-
-        $track->loadMissing(['album.primaryArtist:id,name', 'artists:id,name']);
-        $album = $track->album;
-        $artist = $album?->primaryArtist ?? $track->artists->first();
-        if ($artist === null) {
-            return [
-                'artist' => $this->state('not_found', $this->informationProvider->key()),
-                'album' => $this->state('not_found', $this->informationProvider->key()),
-            ];
-        }
-
-        $artistLookup = new ArtistLookup(
-            $artist->id,
-            $artist->name,
-            language: $language,
-            cacheVariant: self::LASTFM_CACHE_VARIANT,
-        );
-        $artistResult = $this->resolve(
-            $this->informationProvider->key(),
-            OnlineContentType::Artist,
-            $artistLookup,
-            fn () => $this->informationProvider->fetchArtist($artistLookup),
-        );
-
-        if ($album === null) {
-            return [
-                'artist' => $artistResult,
-                'album' => $this->state('not_found', $this->informationProvider->key()),
-            ];
-        }
-
-        $albumLookup = new AlbumLookup(
-            $album->id,
-            $album->title,
-            $artist->name,
-            $album->original_release_year,
-            language: $language,
-            cacheVariant: self::LASTFM_CACHE_VARIANT,
-        );
-
-        return [
-            'artist' => $artistResult,
-            'album' => $this->resolve(
-                $this->informationProvider->key(),
-                OnlineContentType::Album,
-                $albumLookup,
-                fn () => $this->informationProvider->fetchAlbum($albumLookup),
-            ),
-        ];
     }
 
     /** @return array<string, mixed> */
@@ -557,7 +485,6 @@ class OnlineEnrichmentManager
         $settings = ApplicationSetting::current();
 
         return match ($provider) {
-            'lastfm' => $settings->online_information_enabled && filled($settings->lastfm_api_key),
             'lrclib' => $settings->online_lyrics_enabled,
             'musicbrainz' => $settings->online_information_enabled,
             'wikimedia' => $settings->online_information_enabled,
@@ -573,7 +500,6 @@ class OnlineEnrichmentManager
                 (int) ($payload['artistId'] ?? 0),
                 (string) ($payload['name'] ?? ''),
                 is_array($payload['externalIds'] ?? null) ? $payload['externalIds'] : [],
-                (string) ($payload['language'] ?? 'en'),
                 isset($payload['cacheVariant']) ? (string) $payload['cacheVariant'] : null,
             ),
             OnlineContentType::Album => new AlbumLookup(
@@ -582,7 +508,6 @@ class OnlineEnrichmentManager
                 (string) ($payload['artistName'] ?? ''),
                 isset($payload['releaseYear']) ? (int) $payload['releaseYear'] : null,
                 is_array($payload['externalIds'] ?? null) ? $payload['externalIds'] : [],
-                (string) ($payload['language'] ?? 'en'),
                 isset($payload['cacheVariant']) ? (string) $payload['cacheVariant'] : null,
             ),
             OnlineContentType::Lyrics => new LyricsLookup(
@@ -598,8 +523,6 @@ class OnlineEnrichmentManager
     private function fetch(string $provider, CacheableLookup $lookup): object|null
     {
         return match (true) {
-            $provider === 'lastfm' && $lookup instanceof ArtistLookup => $this->informationProvider->fetchArtist($lookup),
-            $provider === 'lastfm' && $lookup instanceof AlbumLookup => $this->informationProvider->fetchAlbum($lookup),
             $provider === 'musicbrainz' && $lookup instanceof ArtistLookup => $this->identityProvider->fetchArtist($lookup),
             $provider === 'musicbrainz' && $lookup instanceof AlbumLookup => $this->identityProvider->fetchAlbum($lookup),
             $provider === 'wikimedia' && $lookup instanceof ArtistLookup => $this->artistImageProvider->fetchArtistImage($lookup),

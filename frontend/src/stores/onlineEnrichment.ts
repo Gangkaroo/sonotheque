@@ -21,7 +21,6 @@ interface Attribution {
 
 export interface ArtistInformation {
   name: string
-  biography?: string | null
   country?: string | null
   activeFrom?: string | null
   activeTo?: string | null
@@ -46,7 +45,6 @@ export interface ArtistImageInformation {
 export interface AlbumInformation {
   title: string
   artistName: string
-  summary?: string | null
   releaseDate?: string | null
   label?: string | null
   recordLabels?: Array<{
@@ -78,44 +76,20 @@ export interface EnrichmentResult<T> {
   errorCode?: EnrichmentErrorCode | null
 }
 
-export interface TrackInformation {
+export interface TrackIdentity {
   artist: EnrichmentResult<ArtistInformation>
   album: EnrichmentResult<AlbumInformation>
 }
 
-export type TrackIdentity = TrackInformation
-
 export const useOnlineEnrichmentStore = defineStore('onlineEnrichment', () => {
-  const information = ref<TrackInformation | null>(null)
   const identity = ref<TrackIdentity | null>(null)
   const lyrics = ref<EnrichmentResult<LyricsInformation> | null>(null)
-  const informationLoading = ref(false)
   const identityLoading = ref(false)
   const lyricsLoading = ref(false)
-  const informationError = ref<string | null>(null)
   const identityError = ref<string | null>(null)
   const lyricsError = ref<string | null>(null)
-  let informationRequest = 0
   let identityRequest = 0
   let lyricsRequest = 0
-
-  async function loadInformation(trackId: number, language: string) {
-    const request = ++informationRequest
-    information.value = null
-    informationError.value = null
-    informationLoading.value = true
-
-    try {
-      const result = await apiRequest<TrackInformation>(
-        `/enrichment/tracks/${trackId}/information?language=${encodeURIComponent(language)}`,
-      )
-      if (request === informationRequest) information.value = result
-    } catch (cause) {
-      if (request === informationRequest) informationError.value = errorMessage(cause)
-    } finally {
-      if (request === informationRequest) informationLoading.value = false
-    }
-  }
 
   async function loadLyrics(trackId: number) {
     const request = ++lyricsRequest
@@ -152,16 +126,12 @@ export const useOnlineEnrichmentStore = defineStore('onlineEnrichment', () => {
   }
 
   return {
-    information,
     identity,
     lyrics,
-    informationLoading,
     identityLoading,
     lyricsLoading,
-    informationError,
     identityError,
     lyricsError,
-    loadInformation,
     loadIdentity,
     loadLyrics,
   }

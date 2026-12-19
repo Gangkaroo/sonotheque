@@ -11,7 +11,6 @@ final readonly class AlbumInformation
     public function __construct(
         public string $title,
         public string $artistName,
-        public ?string $summary,
         public ?string $releaseDate,
         public ?string $label,
         public ?string $releaseType,
@@ -30,7 +29,6 @@ final readonly class AlbumInformation
         return [
             'title' => $this->title,
             'artistName' => $this->artistName,
-            'summary' => $this->summary,
             'releaseDate' => $this->releaseDate,
             'label' => $this->label,
             'releaseType' => $this->releaseType,
