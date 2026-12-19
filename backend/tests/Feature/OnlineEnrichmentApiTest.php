@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Enums\OnlineContentStatus;
+use App\Jobs\RefreshOnlineEnrichment;
 use App\Models\Album;
 use App\Models\AlbumMusicianEnrichment;
 use App\Models\ApplicationSetting;
@@ -14,6 +15,7 @@ use App\Music\Enrichment\OnlineEnrichmentManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -33,6 +35,10 @@ class OnlineEnrichmentApiTest extends TestCase
         $this->getJson("/api/enrichment/tracks/{$track->id}/lyrics")
             ->assertOk()
             ->assertJsonPath('status', 'disabled');
+        $this->getJson("/api/enrichment/tracks/{$track->id}/wikipedia")
+            ->assertOk()
+            ->assertJsonPath('artist.status', 'disabled')
+            ->assertJsonPath('album.status', 'disabled');
 
         Http::assertNothingSent();
     }
@@ -95,6 +101,164 @@ class OnlineEnrichmentApiTest extends TestCase
             ->assertJsonPath('cached', true);
 
         Http::assertSentCount(3);
+    }
+
+    public function test_wikipedia_queues_separate_lookups_and_caches_fallback_and_missing_articles(): void
+    {
+        $track = $this->createTrack([
+            'comments' => [
+                'musicbrainz_albumartistid' => ['5b11f4ce-a62d-471e-81fc-a69a8278c7da'],
+                'musicbrainz_releasegroupid' => ['18d5d0ca-1107-4df2-9d51-df1c5fe57490'],
+            ],
+        ]);
+        ApplicationSetting::current()->update(['online_information_enabled' => true]);
+        Queue::fake();
+        $item = ['value' => 'http://www.wikidata.org/entity/Q123'];
+        $english = 'https://en.wikipedia.org/wiki/Example_Artist';
+        Http::preventStrayRequests()->fake([
+            '*query.wikidata.org*' => fn ($request) => Http::response([
+                'results' => ['bindings' => str_contains($request['query'], 'P434') ? [
+                    ['item' => $item, 'article' => ['value' => 'https://de.wikipedia.org/wiki/Example_Artist']],
+                    ['item' => $item, 'article' => ['value' => $english]],
+                ] : []],
+            ]),
+            '*de.wikipedia.org*' => Http::response([
+                'type' => 'standard', 'wikibase_item' => 'Q999', 'extract' => 'Wrong artist',
+            ]),
+            '*en.wikipedia.org*' => Http::response([
+                'type' => 'standard', 'wikibase_item' => 'Q123', 'extract' => 'Artist biography',
+            ]),
+        ]);
+
+        $url = "/api/enrichment/tracks/{$track->id}/wikipedia?language=de";
+        $this->getJson($url)
+            ->assertOk()
+            ->assertJsonPath('artist.status', 'pending')
+            ->assertJsonPath('album.status', 'pending');
+        Http::assertNothingSent();
+        Queue::assertPushed(RefreshOnlineEnrichment::class, 2);
+
+        $manager = app(OnlineEnrichmentManager::class);
+        foreach (Queue::pushed(RefreshOnlineEnrichment::class) as $job) {
+            $job->handle($manager);
+        }
+
+        $this->getJson($url)
+            ->assertOk()
+            ->assertJsonPath('artist.status', 'ready')
+            ->assertJsonPath('artist.cached', true)
+            ->assertJsonPath('artist.data.extract', 'Artist biography')
+            ->assertJsonPath('artist.data.language', 'en')
+            ->assertJsonPath('artist.data.attribution.sourceUrl', $english)
+            ->assertJsonPath('album.status', 'not_found')
+            ->assertJsonPath('album.cached', true);
+        Queue::assertPushed(RefreshOnlineEnrichment::class, 2);
+        Http::assertSentCount(4);
+    }
+
+    public function test_wikipedia_uses_cached_musicbrainz_matches_for_untagged_tracks(): void
+    {
+        config(['sonotheque.enrichment.providers.musicbrainz.minimum_interval_ms' => 0]);
+        $track = $this->createTrack();
+        ApplicationSetting::current()->update(['online_information_enabled' => true]);
+        Queue::fake();
+        $artistId = '5b11f4ce-a62d-471e-81fc-a69a8278c7da';
+        $groupId = '18d5d0ca-1107-4df2-9d51-df1c5fe57490';
+        Http::preventStrayRequests()->fake([
+            '*musicbrainz.org*/artist?*' => Http::response([
+                'artists' => [['id' => $artistId, 'name' => 'Example Artist', 'score' => 100]],
+            ]),
+            '*musicbrainz.org*/release-group?*' => Http::response([
+                'release-groups' => [[
+                    'id' => $groupId,
+                    'title' => 'Example Album',
+                    'artist-credit' => [['name' => 'Example Artist']],
+                    'score' => 100,
+                ]],
+            ]),
+        ]);
+        $url = "/api/enrichment/tracks/{$track->id}/wikipedia";
+
+        $this->getJson($url)
+            ->assertOk()
+            ->assertJsonPath('artist.status', 'pending')
+            ->assertJsonPath('album.status', 'pending');
+        Http::assertNothingSent();
+        Queue::assertNothingPushed();
+
+        $this->getJson("/api/enrichment/tracks/{$track->id}/identity")
+            ->assertOk()
+            ->assertJsonPath('artist.status', 'ready')
+            ->assertJsonPath('album.status', 'ready');
+        $this->getJson($url)->assertOk();
+
+        Queue::assertPushed(RefreshOnlineEnrichment::class, fn ($job) => $job->lookup === [
+            'entity' => 'artist', 'musicBrainzId' => $artistId, 'language' => 'en',
+        ]);
+        Queue::assertPushed(RefreshOnlineEnrichment::class, fn ($job) => $job->lookup === [
+            'entity' => 'release-group', 'musicBrainzId' => $groupId, 'language' => 'en',
+        ]);
+        Http::assertSentCount(2);
+    }
+
+    public function test_wikipedia_uses_one_album_cache_entry_when_a_release_tag_resolves_to_a_group(): void
+    {
+        config(['sonotheque.enrichment.providers.musicbrainz.minimum_interval_ms' => 0]);
+        $artistId = '5b11f4ce-a62d-471e-81fc-a69a8278c7da';
+        $releaseId = '18d5d0ca-1107-4df2-9d51-df1c5fe57490';
+        $groupId = '7d9e118d-e0bd-4710-a745-400b8222cb47';
+        $track = $this->createTrack([
+            'comments' => [
+                'musicbrainz_albumartistid' => [$artistId],
+                'musicbrainz_albumid' => [$releaseId],
+            ],
+        ]);
+        ApplicationSetting::current()->update(['online_information_enabled' => true]);
+        Queue::fake();
+        $article = 'https://en.wikipedia.org/wiki/Example_Album';
+        Http::preventStrayRequests()->fake([
+            "*musicbrainz.org*/artist/{$artistId}*" => Http::response(['id' => $artistId, 'name' => 'Example Artist']),
+            "*musicbrainz.org*/release/{$releaseId}*" => Http::response([
+                'id' => $releaseId,
+                'title' => 'Example Album',
+                'release-group' => ['id' => $groupId],
+            ]),
+            '*query.wikidata.org*' => Http::response(['results' => ['bindings' => [[
+                'item' => ['value' => 'http://www.wikidata.org/entity/Q456'],
+                'article' => ['value' => $article],
+            ]]]]),
+            '*en.wikipedia.org*' => Http::response([
+                'type' => 'standard', 'wikibase_item' => 'Q456', 'extract' => 'Album introduction',
+            ]),
+        ]);
+        $url = "/api/enrichment/tracks/{$track->id}/wikipedia";
+
+        $this->getJson($url)->assertOk()->assertJsonPath('album.status', 'pending');
+        Http::assertNothingSent();
+        Queue::assertNotPushed(RefreshOnlineEnrichment::class, fn ($job) => $job->resourceType === 'album');
+
+        $this->getJson("/api/enrichment/tracks/{$track->id}/identity")
+            ->assertOk()
+            ->assertJsonPath('album.data.releaseGroupId', $groupId);
+        $this->getJson($url)->assertOk()->assertJsonPath('album.status', 'pending');
+
+        $jobs = Queue::pushed(RefreshOnlineEnrichment::class, fn ($job) => $job->resourceType === 'album');
+        $this->assertCount(1, $jobs);
+        $this->assertSame(['entity' => 'release-group', 'musicBrainzId' => $groupId, 'language' => 'en'], $jobs->first()->lookup);
+        $jobs->first()->handle(app(OnlineEnrichmentManager::class));
+
+        $track->mediaFile->update(['raw_metadata' => [
+            'comments' => [
+                'musicbrainz_albumartistid' => [$artistId],
+                'musicbrainz_releasegroupid' => [$groupId],
+            ],
+        ]]);
+        $this->getJson($url)
+            ->assertOk()
+            ->assertJsonPath('album.cached', true)
+            ->assertJsonPath('album.data.extract', 'Album introduction');
+        $this->assertCount(1, Queue::pushed(RefreshOnlineEnrichment::class, fn ($job) => $job->resourceType === 'album'));
+        Http::assertSentCount(4);
     }
 
     public function test_provider_connection_errors_return_a_safe_specific_category(): void

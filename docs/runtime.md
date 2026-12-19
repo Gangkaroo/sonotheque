@@ -457,7 +457,12 @@ information and lyrics. MusicBrainz provides structured artist and release
 details without credentials. Last.fm is separate and is used for scrobbling.
 MusicBrainz prefers identifiers already retained from file
 tags and falls back to strict exact-name matching; ambiguous results are left
-unattached. Lyrics use LRCLIB and require no API credentials. Timestamped lyrics
+unattached. The player Info panel also shows Wikipedia introductions when a
+Wikidata item links the matched artist or album to an article. It prefers the
+app's language and falls back to English. The app queues these lookups on demand,
+caches both matches and misses, and shows the article link and license beside
+the excerpt. Wikipedia does not hold up the MusicBrainz details or playback.
+Lyrics use LRCLIB and require no API credentials. Timestamped lyrics
 follow the local playback position and each displayed line can be used to seek;
 plain lyrics remain available when synchronized content is not returned.
 

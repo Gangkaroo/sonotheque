@@ -238,6 +238,7 @@ Route::get('/settings/system-backups/operations/{operationId}', [SystemBackupCon
 Route::get('/library-activity', LibraryActivityLogController::class);
 Route::get('/scan_runs/{scanRun}/issues', ScanRunIssuesController::class);
 Route::get('/enrichment/tracks/{track}/identity', [OnlineEnrichmentController::class, 'identity']);
+Route::get('/enrichment/tracks/{track}/wikipedia', [OnlineEnrichmentController::class, 'wikipedia']);
 Route::get('/enrichment/tracks/{track}/artist-image', [OnlineEnrichmentController::class, 'artistImage']);
 Route::get('/enrichment/tracks/{track}/artist-image-information', [OnlineEnrichmentController::class, 'artistImageInformation']);
 Route::get('/enrichment/tracks/{track}/lyrics', [OnlineEnrichmentController::class, 'lyrics']);

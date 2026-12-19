@@ -27,6 +27,13 @@ class OnlineEnrichmentController extends Controller
         return response()->json($this->enrichment->identityForTrack($track));
     }
 
+    public function wikipedia(Request $request, Track $track): JsonResponse
+    {
+        $validated = $request->validate(['language' => ['sometimes', 'in:de,en']]);
+
+        return response()->json($this->enrichment->wikipediaForTrack($track, $validated['language'] ?? 'en'));
+    }
+
     public function artistImage(Request $request, Track $track, ArtistImageCache $images): Response
     {
         $result = $this->enrichment->artistImageForTrack($track);

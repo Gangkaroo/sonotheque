@@ -81,6 +81,18 @@ export interface TrackIdentity {
   album: EnrichmentResult<AlbumInformation>
 }
 
+export interface WikipediaSummary {
+  extract: string
+  language: string
+  licenseUrl: string
+  attribution: Attribution
+}
+
+export interface TrackWikipediaSummaries {
+  artist: EnrichmentResult<WikipediaSummary>
+  album: EnrichmentResult<WikipediaSummary>
+}
+
 export const useOnlineEnrichmentStore = defineStore('onlineEnrichment', () => {
   const identity = ref<TrackIdentity | null>(null)
   const lyrics = ref<EnrichmentResult<LyricsInformation> | null>(null)

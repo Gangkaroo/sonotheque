@@ -459,9 +459,11 @@ Provider roles should remain replaceable:
 
 - Use MusicBrainz IDs from file tags when available and MusicBrainz search as a
   fallback for structured artist, release, and recording identity.
-- Use MusicBrainz for the player Info panel and the online details on album
-  and artist pages. Keep the optional Last.fm connection for scrobbling.
-  Richer descriptions from another source are a separate follow-up.
+- Use MusicBrainz for structured context in the player Info panel and on album
+  and artist pages. In the Info panel, supplement it with cached, attributed
+  Wikipedia introductions matched by MusicBrainz ID through Wikidata. Lookups
+  run in the background on demand, with an English fallback and no library
+  backfill. Keep the optional Last.fm connection for scrobbling.
 - Start lyrics support with a provider that offers an official display API,
   such as LRCLIB for plain and synchronized lyrics. Do not scrape lyrics sites.
 - Keep commercial or restricted providers behind the same interfaces and only

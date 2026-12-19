@@ -41,8 +41,9 @@ describe('player enrichment panels', () => {
     await wrapper.setProps({ active: true })
     await flushPromises()
 
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/enrichment/tracks/7/identity')
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/enrichment/tracks/7/wikipedia?language=en')
   })
 
   it('renders MusicBrainz artist and album details with external source buttons', async () => {
@@ -50,7 +51,7 @@ describe('player enrichment panels', () => {
     const albumUrl = 'https://musicbrainz.org/release/18d5d0ca-1107-4df2-9d51-df1c5fe57490'
     const ready = { status: 'ready', cached: true, stale: false }
     const attribution = { provider: 'musicbrainz', label: 'MusicBrainz' }
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({
+    const identity = jsonResponse({
       artist: {
         ...ready,
         data: {
@@ -68,7 +69,12 @@ describe('player enrichment panels', () => {
           attribution: { ...attribution, sourceUrl: albumUrl },
         },
       },
-    })))
+    })
+    const wikipedia = Promise.withResolvers<Response>()
+    vi.stubGlobal('fetch', vi.fn((url: string) => url.endsWith('/identity')
+      ? Promise.resolve(identity)
+      : wikipedia.promise,
+    ))
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     const wrapper = mount(PlayerInformationPanel, {
       props: { active: true, albumTitle: 'Local Album', artistName: 'Local Artist', trackId: 7 },
@@ -88,6 +94,82 @@ describe('player enrichment panels', () => {
     await sources[1]!.trigger('click')
     expect(open).toHaveBeenNthCalledWith(1, artistUrl, '_blank', 'noopener,noreferrer')
     expect(open).toHaveBeenNthCalledWith(2, albumUrl, '_blank', 'noopener,noreferrer')
+
+    const sourceUrl = 'https://en.wikipedia.org/wiki/Matched_Artist'
+    const licenseUrl = 'https://creativecommons.org/licenses/by-sa/4.0/'
+    const description = 'An artist biography. '.repeat(24) + 'End of biography.'
+    wikipedia.resolve(jsonResponse({
+      artist: {
+        ...ready,
+        data: {
+          extract: description,
+          language: 'en',
+          licenseUrl,
+          attribution: { provider: 'wikipedia', label: 'Wikipedia', sourceUrl },
+        },
+      },
+      album: {
+        ...ready,
+        data: {
+          extract: 'An album description.',
+          language: 'en',
+          licenseUrl,
+          attribution: { provider: 'wikipedia', label: 'Wikipedia', sourceUrl: 'https://en.wikipedia.org/wiki/Matched_Album' },
+        },
+      },
+    }))
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('An album description.')
+    expect(wrapper.text()).not.toContain('End of biography.')
+    const readLink = wrapper.get(`a[href="${sourceUrl}"]`)
+    expect(readLink.attributes('target')).toBe('_blank')
+    expect(wrapper.get(`a[href="${licenseUrl}"]`).text()).toBe('CC BY-SA 4.0')
+    const expand = wrapper.findAll('button').find((button) => button.text() === 'Show more')!
+    await expand.trigger('click')
+    expect(expand.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.text()).toContain('End of biography.')
+  })
+
+  it('recovers Wikipedia polling after a server error and a dropped request', async () => {
+    vi.useFakeTimers()
+    const wikipedia = vi.fn()
+      .mockResolvedValueOnce(new Response('{}', { status: 503 }))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(jsonResponse({
+        ...emptyTrackInformation(),
+        artist: {
+          status: 'ready',
+          cached: true,
+          stale: false,
+          data: {
+            extract: 'Biography after retry.',
+            language: 'en',
+            licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
+            attribution: { provider: 'wikipedia', label: 'Wikipedia', sourceUrl: 'https://en.wikipedia.org/wiki/Artist' },
+          },
+        },
+      }))
+    const identity = vi.fn(() => Promise.resolve(jsonResponse(emptyTrackInformation())))
+    vi.stubGlobal('fetch', vi.fn((url: string) => url.endsWith('/identity') ? identity() : wikipedia()))
+    const wrapper = mount(PlayerInformationPanel, {
+      props: { active: true, albumTitle: 'Album', artistName: 'Artist', trackId: 7 },
+      global: { plugins: [createPinia(), i18n, vuetify] },
+    })
+
+    try {
+      await vi.advanceTimersByTimeAsync(0)
+      expect(wikipedia).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(wikipedia).toHaveBeenCalledTimes(3)
+      expect(identity).toHaveBeenCalledTimes(1)
+      expect(wrapper.text()).toContain('Biography after retry.')
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(wikipedia).toHaveBeenCalledTimes(3)
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
   })
 
   it('renders synchronized lyrics and emits a seek request', async () => {

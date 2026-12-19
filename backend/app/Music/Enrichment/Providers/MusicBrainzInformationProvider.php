@@ -148,6 +148,7 @@ class MusicBrainzInformationProvider implements AlbumInformationProvider, Artist
             matchMethod: $matchMethod,
             matchConfidence: $confidence,
             recordLabels: $recordLabels,
+            releaseGroupId: $entity === 'release-group' ? $album['id'] : $this->text($album['release-group']['id'] ?? null),
         );
     }
 

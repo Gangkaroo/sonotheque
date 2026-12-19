@@ -20,6 +20,7 @@ final readonly class AlbumInformation
         public ?string $matchMethod = null,
         public ?int $matchConfidence = null,
         public array $recordLabels = [],
+        public ?string $releaseGroupId = null,
     ) {
     }
 
@@ -38,6 +39,7 @@ final readonly class AlbumInformation
             'matchMethod' => $this->matchMethod,
             'matchConfidence' => $this->matchConfidence,
             'recordLabels' => $this->recordLabels,
+            'releaseGroupId' => $this->releaseGroupId,
         ];
     }
 }

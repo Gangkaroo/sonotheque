@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { watch } from 'vue'
+import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { ApiError, apiRequest } from '@/api/client'
+import WikipediaSummary from '@/components/WikipediaSummary.vue'
 import {
   useOnlineEnrichmentStore,
   type EnrichmentErrorCode,
   type EnrichmentStatus,
+  type TrackWikipediaSummaries,
 } from '@/stores/onlineEnrichment'
 import { openExternalUrl } from '@/utils/externalLinks'
 
@@ -16,12 +19,57 @@ const props = defineProps<{
   trackId: number | null
 }>()
 
-const { t } = useI18n()
+const { locale, t } = useI18n()
 const enrichment = useOnlineEnrichmentStore()
+const summaries = ref<TrackWikipediaSummaries | null>(null)
 watch(
   [() => props.active, () => props.trackId],
   ([active, trackId]) => {
     if (active && trackId) void enrichment.loadIdentity(trackId)
+  },
+  { immediate: true },
+)
+
+watch(
+  [() => props.active, () => props.trackId, () => locale.value],
+  ([active, trackId, language], _previous, onCleanup) => {
+    summaries.value = null
+    if (!active || !trackId) return
+
+    const controller = new AbortController()
+    const pollUntil = Date.now() + 120_000
+    let timer: ReturnType<typeof setTimeout> | undefined
+    onCleanup(() => {
+      controller.abort()
+      clearTimeout(timer)
+    })
+
+    function schedulePoll() {
+      if (!controller.signal.aborted && Date.now() < pollUntil) {
+        timer = setTimeout(loadSummaries, 3000)
+      }
+    }
+
+    async function loadSummaries() {
+      try {
+        const result = await apiRequest<TrackWikipediaSummaries>(
+          `/enrichment/tracks/${trackId}/wikipedia?language=${language === 'de' ? 'de' : 'en'}`,
+          { signal: controller.signal },
+        )
+        if (controller.signal.aborted) return
+
+        summaries.value = result
+        const pending = result.artist.status === 'pending' || result.album.status === 'pending'
+        if (pending) schedulePoll()
+      } catch (error) {
+        const transient = error instanceof ApiError
+          ? error.status >= 500 || error.status === 408 || error.status === 429
+          : error instanceof TypeError
+        if (transient) schedulePoll()
+      }
+    }
+
+    void loadSummaries()
   },
   { immediate: true },
 )
@@ -48,10 +96,6 @@ function activePeriod(from?: string | null, to?: string | null) {
 
 <template>
   <div class="now-playing-tab-content pa-4">
-    <v-skeleton-loader
-      v-if="enrichment.identityLoading"
-      type="article@2"
-    />
     <v-alert
       v-if="enrichment.identityError"
       class="mb-4"
@@ -61,7 +105,7 @@ function activePeriod(from?: string | null, to?: string | null) {
       {{ enrichment.identityError }}
     </v-alert>
 
-    <template v-if="!enrichment.identityLoading">
+    <template v-if="trackId">
       <v-alert
         v-if="
           enrichment.identity?.artist.stale
@@ -159,6 +203,11 @@ function activePeriod(from?: string | null, to?: string | null) {
               enrichment.identity?.artist.errorCode,
             ) }}
           </div>
+          <WikipediaSummary
+            v-if="summaries?.artist.status === 'ready' && summaries.artist.data"
+            :key="summaries.artist.data.attribution.sourceUrl ?? summaries.artist.data.language"
+            :summary="summaries.artist.data"
+          />
         </v-card-text>
       </v-card>
 
@@ -231,6 +280,11 @@ function activePeriod(from?: string | null, to?: string | null) {
               enrichment.identity?.album.errorCode,
             ) }}
           </div>
+          <WikipediaSummary
+            v-if="summaries?.album.status === 'ready' && summaries.album.data"
+            :key="summaries.album.data.attribution.sourceUrl ?? summaries.album.data.language"
+            :summary="summaries.album.data"
+          />
         </v-card-text>
       </v-card>
     </template>

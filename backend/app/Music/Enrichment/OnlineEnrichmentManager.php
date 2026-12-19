@@ -13,9 +13,11 @@ use App\Music\Enrichment\Contracts\CacheableLookup;
 use App\Music\Enrichment\Data\AlbumLookup;
 use App\Music\Enrichment\Data\ArtistLookup;
 use App\Music\Enrichment\Data\LyricsLookup;
+use App\Music\Enrichment\Data\WikipediaLookup;
 use App\Music\Enrichment\Providers\LrclibLyricsProvider;
 use App\Music\Enrichment\Providers\MusicBrainzInformationProvider;
 use App\Music\Enrichment\Providers\WikimediaArtistImageProvider;
+use App\Music\Enrichment\Providers\WikipediaSummaryProvider;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use InvalidArgumentException;
@@ -23,6 +25,8 @@ use InvalidArgumentException;
 class OnlineEnrichmentManager
 {
     private const MUSICBRAINZ_ALBUM_CACHE_VARIANT = 'punctuation-tolerant-labels-v3';
+
+    private const MUSICBRAINZ_ALBUM_RELEASE_CACHE_VARIANT = 'album-release-with-group-v1';
 
     private const MUSICBRAINZ_RELEASE_LABEL_CACHE_VARIANT = 'exact-release-labels-v1';
 
@@ -33,11 +37,12 @@ class OnlineEnrichmentManager
         private readonly MusicBrainzInformationProvider $identityProvider,
         private readonly LrclibLyricsProvider $lyricsProvider,
         private readonly WikimediaArtistImageProvider $artistImageProvider,
+        private readonly WikipediaSummaryProvider $wikipediaProvider,
     ) {
     }
 
     /** @return array{artist: array<string, mixed>, album: array<string, mixed>} */
-    public function identityForTrack(Track $track): array
+    public function identityForTrack(Track $track, bool $cachedOnly = false): array
     {
         if (! ApplicationSetting::current()->online_information_enabled) {
             return [
@@ -62,17 +67,16 @@ class OnlineEnrichmentManager
         }
 
         $identifiers = $this->musicBrainzTags->read($track->mediaFile?->raw_metadata ?? []);
-        $artistIdentifier = $identifiers['albumArtist'] ?? $identifiers['artist'] ?? null;
+        $artistIdentifier = $this->artistIdentifier($track, $identifiers);
         $artistLookup = new ArtistLookup(
             $artist->id,
             $artist->name,
             array_filter(['musicbrainz_artist' => $artistIdentifier]),
         );
-        $artistResult = $this->resolve(
-            $this->identityProvider->key(),
+        $artistResult = $this->resolveIdentity(
             OnlineContentType::Artist,
             $artistLookup,
-            fn () => $this->identityProvider->fetchArtist($artistLookup),
+            $cachedOnly,
         );
 
         if ($album === null) {
@@ -84,12 +88,12 @@ class OnlineEnrichmentManager
 
         return [
             'artist' => $artistResult,
-            'album' => $this->albumIdentityForTrack($track),
+            'album' => $this->albumIdentityForTrack($track, $cachedOnly),
         ];
     }
 
     /** @return array<string, mixed> */
-    public function albumIdentityForTrack(Track $track): array
+    public function albumIdentityForTrack(Track $track, bool $cachedOnly = false): array
     {
         if (! ApplicationSetting::current()->online_information_enabled) {
             return $this->state('disabled');
@@ -108,26 +112,115 @@ class OnlineEnrichmentManager
         }
 
         $identifiers = $this->musicBrainzTags->read($track->mediaFile?->raw_metadata ?? []);
-        $selectedReleaseIdentifier = $album->musicianEnrichment?->selected_release_id
-            ?? $album->musicianEnrichment?->provider_release_id;
+        $releaseIdentifier = $this->selectedReleaseIdentifier($album) ?? $identifiers['release'] ?? null;
         $albumLookup = new AlbumLookup(
             $album->id,
             $album->title,
             $artist->name,
             $album->original_release_year,
             array_filter([
-                'musicbrainz_release' => $selectedReleaseIdentifier ?? $identifiers['release'] ?? null,
+                'musicbrainz_release' => $releaseIdentifier,
                 'musicbrainz_release_group' => $identifiers['releaseGroup'] ?? null,
             ]),
-            cacheVariant: self::MUSICBRAINZ_ALBUM_CACHE_VARIANT,
+            cacheVariant: $releaseIdentifier === null
+                ? self::MUSICBRAINZ_ALBUM_CACHE_VARIANT
+                : self::MUSICBRAINZ_ALBUM_RELEASE_CACHE_VARIANT,
         );
 
-        return $this->resolve(
-            $this->identityProvider->key(),
+        return $this->resolveIdentity(
             OnlineContentType::Album,
             $albumLookup,
-            fn () => $this->identityProvider->fetchAlbum($albumLookup),
+            $cachedOnly,
         );
+    }
+
+    private function selectedReleaseIdentifier(?Album $album): ?string
+    {
+        return $album?->musicianEnrichment?->selected_release_id
+            ?? $album?->musicianEnrichment?->provider_release_id;
+    }
+
+    /** @param array<string, string> $identifiers */
+    private function artistIdentifier(Track $track, array $identifiers): ?string
+    {
+        $albumArtistId = $track->album?->primaryArtist?->id;
+
+        return $identifiers['albumArtist']
+            ?? ($albumArtistId === null || $track->artists->contains('id', $albumArtistId)
+                ? ($identifiers['artist'] ?? null)
+                : null);
+    }
+
+    /** @return array<string, mixed> */
+    private function resolveIdentity(OnlineContentType $type, CacheableLookup $lookup, bool $cachedOnly): array
+    {
+        $provider = $this->identityProvider->key();
+        if (! $cachedOnly) {
+            return $this->resolve($provider, $type, $lookup, fn () => $this->fetch($provider, $lookup));
+        }
+
+        $cached = $this->cache->find($provider, $type, $lookup);
+        if ($this->isFresh($cached) || $this->isStale($cached)) {
+            return $this->cachedState($cached, true, $this->isStale($cached));
+        }
+
+        return $this->state('pending', $provider);
+    }
+
+    /** @return array{artist: array<string, mixed>, album: array<string, mixed>} */
+    public function wikipediaForTrack(Track $track, string $language): array
+    {
+        if (! ApplicationSetting::current()->online_information_enabled) {
+            return ['artist' => $this->state('disabled'), 'album' => $this->state('disabled')];
+        }
+
+        $identity = $this->identityForTrack($track, cachedOnly: true);
+        $tags = $this->musicBrainzTags->read($track->mediaFile?->raw_metadata ?? []);
+        $artistId = $this->artistIdentifier($track, $tags) ?? $identity['artist']['data']['providerReference'] ?? null;
+        $releaseId = $this->selectedReleaseIdentifier($track->album) ?? $tags['release'] ?? null;
+        $groupId = $identity['album']['data']['releaseGroupId'] ?? null;
+        if ($releaseId === null) {
+            $groupId ??= $tags['releaseGroup'] ?? $identity['album']['data']['providerReference'] ?? null;
+        }
+
+        return [
+            'artist' => $this->wikipediaResult(OnlineContentType::Artist, 'artist', $artistId, $language, $identity['artist']['status']),
+            'album' => $this->wikipediaResult(
+                OnlineContentType::Album,
+                'release-group',
+                $track->album === null ? null : $groupId,
+                $language,
+                $identity['album']['status'],
+            ),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function wikipediaResult(
+        OnlineContentType $type,
+        string $entity,
+        ?string $id,
+        string $language,
+        string $identityStatus,
+    ): array {
+        $provider = WikipediaSummaryProvider::KEY;
+        if ($id === null) {
+            return $this->state($identityStatus === 'pending' ? 'pending' : 'not_found', $provider);
+        }
+
+        $lookup = new WikipediaLookup($entity, $id, $language);
+        $cached = $this->cache->find($provider, $type, $lookup);
+        if ($this->isFresh($cached)) {
+            return $this->cachedState($cached);
+        }
+
+        if ($cached?->retry_after?->isFuture() !== true) {
+            $this->queueRefresh($provider, $type, $lookup);
+        }
+
+        return $this->isStale($cached)
+            ? $this->cachedState($cached, true, true)
+            : $this->state('pending', $provider);
     }
 
     /** @return array<string, mixed> */
@@ -230,7 +323,9 @@ class OnlineEnrichmentManager
             return;
         }
 
-        $lookup = $this->lookupFromPayload($type, $payload);
+        $lookup = $provider === WikipediaSummaryProvider::KEY
+            ? new WikipediaLookup($payload['entity'], $payload['musicBrainzId'], $payload['language'])
+            : $this->lookupFromPayload($type, $payload);
         $this->resolve(
             $provider,
             $type,
@@ -311,7 +406,10 @@ class OnlineEnrichmentManager
         ?OnlineContentCache $previous,
     ): array {
         try {
-            $content = $this->requestGate->run($provider, $fetch);
+            $content = $this->requestGate->run(
+                $provider === WikipediaSummaryProvider::KEY ? 'wikimedia' : $provider,
+                $fetch,
+            );
             if ($content === null) {
                 $cache = $this->cache->store(
                     $provider,
@@ -411,12 +509,20 @@ class OnlineEnrichmentManager
             return;
         }
 
-        RefreshOnlineEnrichment::dispatch(
+        $this->queueRefresh($provider, $type, $lookup);
+    }
+
+    private function queueRefresh(string $provider, OnlineContentType $type, CacheableLookup $lookup): void
+    {
+        $job = RefreshOnlineEnrichment::dispatch(
             $provider,
             $type->value,
             $lookup->cachePayload(),
             $this->cache->lookupHash($lookup),
         );
+        if ($provider === WikipediaSummaryProvider::KEY && config('queue.default') === 'sync') {
+            $job->onConnection('database');
+        }
     }
 
     private function isFresh(?OnlineContentCache $cache): bool
@@ -487,7 +593,7 @@ class OnlineEnrichmentManager
         return match ($provider) {
             'lrclib' => $settings->online_lyrics_enabled,
             'musicbrainz' => $settings->online_information_enabled,
-            'wikimedia' => $settings->online_information_enabled,
+            'wikimedia', WikipediaSummaryProvider::KEY => $settings->online_information_enabled,
             default => false,
         };
     }
@@ -526,6 +632,7 @@ class OnlineEnrichmentManager
             $provider === 'musicbrainz' && $lookup instanceof ArtistLookup => $this->identityProvider->fetchArtist($lookup),
             $provider === 'musicbrainz' && $lookup instanceof AlbumLookup => $this->identityProvider->fetchAlbum($lookup),
             $provider === 'wikimedia' && $lookup instanceof ArtistLookup => $this->artistImageProvider->fetchArtistImage($lookup),
+            $provider === WikipediaSummaryProvider::KEY && $lookup instanceof WikipediaLookup => $this->wikipediaProvider->fetch($lookup),
             $provider === 'lrclib' && $lookup instanceof LyricsLookup => $this->lyricsProvider->fetchLyrics($lookup),
             default => throw new InvalidArgumentException('Unsupported online enrichment provider or lookup type.'),
         };
