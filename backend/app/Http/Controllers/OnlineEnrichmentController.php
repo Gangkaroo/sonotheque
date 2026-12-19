@@ -22,21 +22,21 @@ class OnlineEnrichmentController extends Controller
         return response()->json($this->enrichment->lyricsForTrack($track));
     }
 
-    public function identity(Track $track): JsonResponse
+    public function identity(Request $request, Track $track): JsonResponse
     {
-        return response()->json($this->enrichment->identityForTrack($track));
+        return response()->json($this->enrichment->identityForTrack($track, artistId: $this->artistId($request)));
     }
 
     public function wikipedia(Request $request, Track $track): JsonResponse
     {
         $validated = $request->validate(['language' => ['sometimes', 'in:de,en']]);
 
-        return response()->json($this->enrichment->wikipediaForTrack($track, $validated['language'] ?? 'en'));
+        return response()->json($this->enrichment->wikipediaForTrack($track, $validated['language'] ?? 'en', $this->artistId($request)));
     }
 
     public function artistImage(Request $request, Track $track, ArtistImageCache $images): Response
     {
-        $result = $this->enrichment->artistImageForTrack($track);
+        $result = $this->enrichment->artistImageForTrack($track, $this->artistId($request));
         $imageUrl = $result['data']['imageUrl'] ?? null;
 
         abort_unless(is_string($imageUrl), 404);
@@ -44,14 +44,23 @@ class OnlineEnrichmentController extends Controller
         return $images->response($imageUrl) ?? abort(404);
     }
 
-    public function artistImageInformation(Track $track): JsonResponse
+    public function artistImageInformation(Request $request, Track $track): JsonResponse
     {
-        $result = $this->enrichment->artistImageForTrack($track);
+        $artistId = $this->artistId($request);
+        $result = $this->enrichment->artistImageForTrack($track, $artistId);
         if (($result['status'] ?? null) === 'ready' && is_array($result['data'] ?? null)) {
-            $result['data']['imageUrl'] = "/api/enrichment/tracks/{$track->id}/artist-image";
+            $result['data']['imageUrl'] = "/api/enrichment/tracks/{$track->id}/artist-image"
+                .($artistId === null ? '' : "?artist={$artistId}");
         }
 
         return response()->json($result);
+    }
+
+    private function artistId(Request $request): ?int
+    {
+        $validated = $request->validate(['artist' => ['sometimes', 'integer', 'min:1']]);
+
+        return isset($validated['artist']) ? (int) $validated['artist'] : null;
     }
 
     public function albumMusicians(

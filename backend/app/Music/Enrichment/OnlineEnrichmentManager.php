@@ -7,6 +7,7 @@ use App\Enums\OnlineContentType;
 use App\Jobs\RefreshOnlineEnrichment;
 use App\Models\Album;
 use App\Models\ApplicationSetting;
+use App\Models\Artist;
 use App\Models\OnlineContentCache;
 use App\Models\Track;
 use App\Music\Enrichment\Contracts\CacheableLookup;
@@ -42,7 +43,7 @@ class OnlineEnrichmentManager
     }
 
     /** @return array{artist: array<string, mixed>, album: array<string, mixed>} */
-    public function identityForTrack(Track $track, bool $cachedOnly = false): array
+    public function identityForTrack(Track $track, bool $cachedOnly = false, ?int $artistId = null): array
     {
         if (! ApplicationSetting::current()->online_information_enabled) {
             return [
@@ -58,7 +59,7 @@ class OnlineEnrichmentManager
             'mediaFile:id,raw_metadata',
         ]);
         $album = $track->album;
-        $artist = $album?->primaryArtist ?? $track->artists->first();
+        $artist = $this->trackArtist($track, $artistId);
         if ($artist === null) {
             return [
                 'artist' => $this->state('not_found', $this->identityProvider->key()),
@@ -67,7 +68,7 @@ class OnlineEnrichmentManager
         }
 
         $identifiers = $this->musicBrainzTags->read($track->mediaFile?->raw_metadata ?? []);
-        $artistIdentifier = $this->artistIdentifier($track, $identifiers);
+        $artistIdentifier = $this->artistIdentifier($track, $artist, $identifiers);
         $artistLookup = new ArtistLookup(
             $artist->id,
             $artist->name,
@@ -79,7 +80,7 @@ class OnlineEnrichmentManager
             $cachedOnly,
         );
 
-        if ($album === null) {
+        if ($album === null || $artistId !== null) {
             return [
                 'artist' => $artistResult,
                 'album' => $this->state('not_found', $this->identityProvider->key()),
@@ -140,15 +141,29 @@ class OnlineEnrichmentManager
             ?? $album?->musicianEnrichment?->provider_release_id;
     }
 
-    /** @param array<string, string> $identifiers */
-    private function artistIdentifier(Track $track, array $identifiers): ?string
+    private function trackArtist(Track $track, ?int $artistId): ?Artist
     {
-        $albumArtistId = $track->album?->primaryArtist?->id;
+        $albumArtist = $track->album?->primaryArtist;
+        if ($artistId === null || $albumArtist?->id === $artistId) {
+            return $albumArtist ?? $this->firstCreditedArtist($track);
+        }
 
-        return $identifiers['albumArtist']
-            ?? ($albumArtistId === null || $track->artists->contains('id', $albumArtistId)
-                ? ($identifiers['artist'] ?? null)
-                : null);
+        return $track->artists->find($artistId);
+    }
+
+    /** @param array<string, string> $identifiers */
+    private function artistIdentifier(Track $track, Artist $artist, array $identifiers): ?string
+    {
+        if ($track->album?->primary_artist_id === $artist->id && isset($identifiers['albumArtist'])) {
+            return $identifiers['albumArtist'];
+        }
+
+        return $this->firstCreditedArtist($track)?->id === $artist->id ? ($identifiers['artist'] ?? null) : null;
+    }
+
+    private function firstCreditedArtist(Track $track): ?Artist
+    {
+        return $track->artists->sortBy('pivot.position')->first();
     }
 
     /** @return array<string, mixed> */
@@ -168,15 +183,22 @@ class OnlineEnrichmentManager
     }
 
     /** @return array{artist: array<string, mixed>, album: array<string, mixed>} */
-    public function wikipediaForTrack(Track $track, string $language): array
+    public function wikipediaForTrack(Track $track, string $language, ?int $artistId = null): array
     {
         if (! ApplicationSetting::current()->online_information_enabled) {
             return ['artist' => $this->state('disabled'), 'album' => $this->state('disabled')];
         }
 
-        $identity = $this->identityForTrack($track, cachedOnly: true);
+        $identity = $this->identityForTrack($track, cachedOnly: true, artistId: $artistId);
         $tags = $this->musicBrainzTags->read($track->mediaFile?->raw_metadata ?? []);
-        $artistId = $this->artistIdentifier($track, $tags) ?? $identity['artist']['data']['providerReference'] ?? null;
+        $artist = $this->trackArtist($track, $artistId);
+        $artistMbid = ($artist === null ? null : $this->artistIdentifier($track, $artist, $tags))
+            ?? $identity['artist']['data']['providerReference'] ?? null;
+        $artistSummary = $this->wikipediaResult(OnlineContentType::Artist, 'artist', $artistMbid, $language, $identity['artist']['status']);
+        if ($artistId !== null) {
+            return ['artist' => $artistSummary, 'album' => $this->state('not_found', WikipediaSummaryProvider::KEY)];
+        }
+
         $releaseId = $this->selectedReleaseIdentifier($track->album) ?? $tags['release'] ?? null;
         $groupId = $identity['album']['data']['releaseGroupId'] ?? null;
         if ($releaseId === null) {
@@ -184,7 +206,7 @@ class OnlineEnrichmentManager
         }
 
         return [
-            'artist' => $this->wikipediaResult(OnlineContentType::Artist, 'artist', $artistId, $language, $identity['artist']['status']),
+            'artist' => $artistSummary,
             'album' => $this->wikipediaResult(
                 OnlineContentType::Album,
                 'release-group',
@@ -283,20 +305,20 @@ class OnlineEnrichmentManager
     }
 
     /** @return array<string, mixed> */
-    public function artistImageForTrack(Track $track): array
+    public function artistImageForTrack(Track $track, ?int $artistId = null): array
     {
         if (! ApplicationSetting::current()->online_information_enabled) {
             return $this->state('disabled');
         }
 
-        $identity = $this->identityForTrack($track)['artist'];
+        $identity = $this->identityForTrack($track, artistId: $artistId)['artist'];
         $musicBrainzId = $identity['data']['providerReference'] ?? null;
         if (($identity['status'] ?? null) !== 'ready' || ! is_string($musicBrainzId)) {
             return $identity;
         }
 
         $track->loadMissing(['album.primaryArtist:id,name', 'artists:id,name']);
-        $artist = $track->album?->primaryArtist ?? $track->artists->first();
+        $artist = $this->trackArtist($track, $artistId);
         if ($artist === null) {
             return $this->state('not_found', $this->artistImageProvider->key());
         }

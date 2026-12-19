@@ -1,14 +1,13 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { ApiError, apiRequest } from '@/api/client'
 import WikipediaSummary from '@/components/WikipediaSummary.vue'
+import { useWikipediaSummaries } from '@/composables/useWikipediaSummaries'
 import {
   useOnlineEnrichmentStore,
   type EnrichmentErrorCode,
   type EnrichmentStatus,
-  type TrackWikipediaSummaries,
 } from '@/stores/onlineEnrichment'
 import { openExternalUrl } from '@/utils/externalLinks'
 
@@ -19,9 +18,8 @@ const props = defineProps<{
   trackId: number | null
 }>()
 
-const { locale, t } = useI18n()
+const { t } = useI18n()
 const enrichment = useOnlineEnrichmentStore()
-const summaries = ref<TrackWikipediaSummaries | null>(null)
 watch(
   [() => props.active, () => props.trackId],
   ([active, trackId]) => {
@@ -30,49 +28,7 @@ watch(
   { immediate: true },
 )
 
-watch(
-  [() => props.active, () => props.trackId, () => locale.value],
-  ([active, trackId, language], _previous, onCleanup) => {
-    summaries.value = null
-    if (!active || !trackId) return
-
-    const controller = new AbortController()
-    const pollUntil = Date.now() + 120_000
-    let timer: ReturnType<typeof setTimeout> | undefined
-    onCleanup(() => {
-      controller.abort()
-      clearTimeout(timer)
-    })
-
-    function schedulePoll() {
-      if (!controller.signal.aborted && Date.now() < pollUntil) {
-        timer = setTimeout(loadSummaries, 3000)
-      }
-    }
-
-    async function loadSummaries() {
-      try {
-        const result = await apiRequest<TrackWikipediaSummaries>(
-          `/enrichment/tracks/${trackId}/wikipedia?language=${language === 'de' ? 'de' : 'en'}`,
-          { signal: controller.signal },
-        )
-        if (controller.signal.aborted) return
-
-        summaries.value = result
-        const pending = result.artist.status === 'pending' || result.album.status === 'pending'
-        if (pending) schedulePoll()
-      } catch (error) {
-        const transient = error instanceof ApiError
-          ? error.status >= 500 || error.status === 408 || error.status === 429
-          : error instanceof TypeError
-        if (transient) schedulePoll()
-      }
-    }
-
-    void loadSummaries()
-  },
-  { immediate: true },
-)
+const summaries = useWikipediaSummaries(() => ({ trackId: props.active ? props.trackId : null }))
 
 function enrichmentStateText(status: EnrichmentStatus | undefined, errorCode?: EnrichmentErrorCode | null) {
   if (status === 'error' && errorCode) return t(`player.enrichmentErrors.${errorCode}`)

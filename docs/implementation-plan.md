@@ -460,7 +460,7 @@ Provider roles should remain replaceable:
 - Use MusicBrainz IDs from file tags when available and MusicBrainz search as a
   fallback for structured artist, release, and recording identity.
 - Use MusicBrainz for structured context in the player Info panel and on album
-  and artist pages. In the Info panel, supplement it with cached, attributed
+  and artist pages. In those views, supplement it with cached, attributed
   Wikipedia introductions matched by MusicBrainz ID through Wikidata. Lookups
   run in the background on demand, with an English fallback and no library
   backfill. Keep the optional Last.fm connection for scrobbling.

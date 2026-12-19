@@ -152,8 +152,51 @@ class OnlineEnrichmentApiTest extends TestCase
             ->assertJsonPath('artist.data.attribution.sourceUrl', $english)
             ->assertJsonPath('album.status', 'not_found')
             ->assertJsonPath('album.cached', true);
+        $this->getJson($url.'&artist='.$track->album->primary_artist_id)
+            ->assertOk()
+            ->assertJsonPath('artist.cached', true)
+            ->assertJsonPath('artist.data.extract', 'Artist biography')
+            ->assertJsonPath('album.status', 'not_found');
         Queue::assertPushed(RefreshOnlineEnrichment::class, 2);
         Http::assertSentCount(4);
+    }
+
+    public function test_wikipedia_artist_scope_uses_the_track_artist_on_a_compilation(): void
+    {
+        $artistMbid = '5b11f4ce-a62d-471e-81fc-a69a8278c7da';
+        $track = $this->createTrack([
+            'comments' => [
+                'musicbrainz_artistid' => [$artistMbid],
+                'musicbrainz_albumartistid' => ['89ad4ac3-39f7-470e-963a-56509c546377'],
+                'musicbrainz_releasegroupid' => ['18d5d0ca-1107-4df2-9d51-df1c5fe57490'],
+            ],
+        ]);
+        $performer = Artist::create(['name' => 'The Performer', 'sort_name' => 'The Performer', 'browse_initial' => 'T']);
+        $track->artists()->sync([
+            $track->album->primary_artist_id => ['role' => 'primary', 'position' => 1],
+            $performer->id => ['role' => 'primary', 'position' => 0],
+        ]);
+        ApplicationSetting::current()->update(['online_information_enabled' => true]);
+        Queue::fake();
+        Http::preventStrayRequests()->fake([
+            "*musicbrainz.org*/artist/{$artistMbid}*" => Http::response(['id' => $artistMbid, 'name' => 'The Performer']),
+        ]);
+
+        $this->getJson("/api/enrichment/tracks/{$track->id}/wikipedia?artist={$performer->id}")
+            ->assertOk()
+            ->assertJsonPath('artist.status', 'pending')
+            ->assertJsonPath('album.status', 'not_found');
+        Http::assertNothingSent();
+        Queue::assertPushed(RefreshOnlineEnrichment::class, 1);
+        Queue::assertPushed(RefreshOnlineEnrichment::class, fn ($job) => $job->lookup === [
+            'entity' => 'artist', 'musicBrainzId' => $artistMbid, 'language' => 'en',
+        ]);
+
+        $this->getJson("/api/enrichment/tracks/{$track->id}/identity?artist={$performer->id}")
+            ->assertOk()
+            ->assertJsonPath('artist.data.name', 'The Performer')
+            ->assertJsonPath('album.status', 'not_found');
+        Http::assertSentCount(1);
     }
 
     public function test_wikipedia_uses_cached_musicbrainz_matches_for_untagged_tracks(): void
@@ -333,7 +376,12 @@ class OnlineEnrichmentApiTest extends TestCase
 
         $imageUrl = "/api/enrichment/tracks/{$track->id}/artist-image";
         $this->get($imageUrl)->assertOk()->assertHeader('Content-Type', 'image/png')->assertContent($artistImage);
-        $this->get($imageUrl)->assertOk()->assertContent($artistImage);
+        $artistQuery = '?artist='.$track->album->primary_artist_id;
+        $this->getJson($metadataUrl.$artistQuery)
+            ->assertOk()
+            ->assertJsonPath('cached', true)
+            ->assertJsonPath('data.imageUrl', $imageUrl.$artistQuery);
+        $this->get($imageUrl.$artistQuery)->assertOk()->assertContent($artistImage);
 
         Http::assertSentCount(5);
     }

@@ -495,6 +495,7 @@ function syncDetailStateToRoute() {
 
     <AlbumOnlineInformation
       v-if="artist.representativeTrackId"
+      :artist-id="artist.id"
       :track-id="artist.representativeTrackId"
       content="artist"
       @artist-image="artistImageUrl = $event"

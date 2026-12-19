@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { apiRequest } from '@/api/client'
+import { useWikipediaSummaries } from '@/composables/useWikipediaSummaries'
 import type {
   AlbumInformation,
   ArtistInformation,
@@ -17,10 +18,12 @@ import type { MusicBrainzReleaseCandidate } from '@/types/musicianCredits'
 
 import MusicBrainzReleaseChooser from './MusicBrainzReleaseChooser.vue'
 import MusicianCreditsEditor from './MusicianCreditsEditor.vue'
+import WikipediaSummary from './WikipediaSummary.vue'
 
 const props = withDefaults(defineProps<{
   trackId: number
   albumId?: number
+  artistId?: number
   content?: 'all' | 'artist'
 }>(), {
   content: 'all',
@@ -41,6 +44,12 @@ const selectedMusicianReleaseId = ref<string | null>(null)
 const resolvingMusicianRelease = ref(false)
 const musicianReleaseError = ref<string | null>(null)
 const error = ref<string | null>(null)
+const wikipediaRevision = ref(0)
+const wikipedia = useWikipediaSummaries(() => ({
+  trackId: props.trackId,
+  artistId: props.content === 'artist' ? props.artistId : undefined,
+  revision: wikipediaRevision.value,
+}))
 let requestId = 0
 let musiciansPoll: ReturnType<typeof setTimeout> | null = null
 
@@ -88,8 +97,11 @@ interface AlbumMusicianResult {
   errorCode?: EnrichmentErrorCode | null
 }
 
+const hasWikipedia = computed(() => ready(wikipedia.value?.artist)
+  || (props.content === 'all' && ready(wikipedia.value?.album)))
+
 const isVisible = computed(() => {
-  if (loading.value || error.value) return true
+  if (loading.value || error.value || hasWikipedia.value) return true
 
   const statuses = props.content === 'artist'
     ? [identity.value?.artist.status]
@@ -104,7 +116,7 @@ const isVisible = computed(() => {
 const musicianReleaseCandidates = computed(() => musicians.value?.data?.candidateReleases ?? [])
 
 watch(
-  [() => props.trackId, () => props.albumId],
+  [() => props.trackId, () => props.albumId, () => props.artistId],
   ([trackId, albumId]) => void load(trackId, albumId),
   { immediate: true },
 )
@@ -120,6 +132,7 @@ async function load(trackId: number, albumId: number | undefined) {
   clearMusiciansPoll()
   loading.value = true
   error.value = null
+  identity.value = null
   artistImage.value = null
   musicians.value = null
   musicianReleaseDialog.value = false
@@ -128,7 +141,7 @@ async function load(trackId: number, albumId: number | undefined) {
   emit('artistCountry', null)
 
   try {
-    const nextIdentity = await apiRequest<TrackIdentity>(`/enrichment/tracks/${trackId}/identity`)
+    const nextIdentity = await apiRequest<TrackIdentity>(`/enrichment/tracks/${trackId}/identity${artistQuery()}`)
     if (request !== requestId) return
 
     identity.value = nextIdentity
@@ -181,7 +194,7 @@ function reloadMusicians() {
 async function reloadIdentity() {
   const request = requestId
   try {
-    const result = await apiRequest<TrackIdentity>(`/enrichment/tracks/${props.trackId}/identity`)
+    const result = await apiRequest<TrackIdentity>(`/enrichment/tracks/${props.trackId}/identity${artistQuery()}`)
     if (request !== requestId) return
 
     identity.value = result
@@ -202,7 +215,7 @@ function clearMusiciansPoll() {
 async function loadArtistImage(trackId: number, request: number) {
   try {
     const result = await apiRequest<EnrichmentResult<ArtistImageInformation>>(
-      `/enrichment/tracks/${trackId}/artist-image-information`,
+      `/enrichment/tracks/${trackId}/artist-image-information${artistQuery()}`,
     )
     if (request !== requestId) return
 
@@ -211,6 +224,10 @@ async function loadArtistImage(trackId: number, request: number) {
   } catch {
     if (request === requestId) emit('artistImage', null)
   }
+}
+
+function artistQuery() {
+  return props.content === 'artist' && props.artistId ? `?artist=${props.artistId}` : ''
 }
 
 function stateText(status?: EnrichmentStatus, errorCode?: EnrichmentErrorCode | null) {
@@ -289,6 +306,7 @@ async function resolveMusicianRelease() {
     )
     musicians.value = result
     musicianReleaseDialog.value = false
+    wikipediaRevision.value++
     void reloadIdentity()
     if (result.status === 'pending') {
       musiciansPoll = setTimeout(() => void loadMusicians(props.albumId!, requestId), 1000)
@@ -325,7 +343,7 @@ async function resolveMusicianRelease() {
     <v-card-text v-else-if="error">
       <v-alert type="error" variant="tonal">{{ error }}</v-alert>
     </v-card-text>
-    <v-window v-else v-model="activeTab">
+    <v-window v-if="(!loading && !error) || hasWikipedia" v-model="activeTab">
       <v-window-item v-if="props.content === 'all'" value="album">
         <v-card-text>
           <v-alert
@@ -364,7 +382,12 @@ async function resolveMusicianRelease() {
             {{ stateText(identity.album.status) }}
           </v-alert>
 
-          <div v-if="!ready(identity?.album) && identity?.album.status !== 'ambiguous'" class="text-medium-emphasis">
+          <WikipediaSummary
+            v-if="ready(wikipedia?.album)"
+            :key="wikipedia.album.data.attribution.sourceUrl ?? wikipedia.album.data.language"
+            :summary="wikipedia.album.data"
+          />
+          <div v-else-if="!loading && !error && !ready(identity?.album) && identity?.album.status !== 'ambiguous'" class="text-medium-emphasis">
             {{ stateText(identity?.album.status, identity?.album.errorCode) }}
           </div>
         </v-card-text>
@@ -429,7 +452,12 @@ async function resolveMusicianRelease() {
               {{ artistImage.data.licenseName }}
             </v-btn>
           </div>
-          <div v-if="!ready(identity?.artist) && identity?.artist.status !== 'ambiguous'" class="text-medium-emphasis">
+          <WikipediaSummary
+            v-if="ready(wikipedia?.artist)"
+            :key="wikipedia.artist.data.attribution.sourceUrl ?? wikipedia.artist.data.language"
+            :summary="wikipedia.artist.data"
+          />
+          <div v-else-if="!loading && !error && !ready(identity?.artist) && identity?.artist.status !== 'ambiguous'" class="text-medium-emphasis">
             {{ stateText(identity?.artist.status, identity?.artist.errorCode) }}
           </div>
         </v-card-text>

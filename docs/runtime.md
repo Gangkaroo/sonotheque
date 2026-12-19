@@ -457,8 +457,9 @@ information and lyrics. MusicBrainz provides structured artist and release
 details without credentials. Last.fm is separate and is used for scrobbling.
 MusicBrainz prefers identifiers already retained from file
 tags and falls back to strict exact-name matching; ambiguous results are left
-unattached. The player Info panel also shows Wikipedia introductions when a
-Wikidata item links the matched artist or album to an article. It prefers the
+unattached. The player Info panel and the album and artist detail pages show
+Wikipedia introductions when a Wikidata item links the matched artist or album
+to an article. Sonotheque prefers the
 app's language and falls back to English. The app queues these lookups on demand,
 caches both matches and misses, and shows the article link and license beside
 the excerpt. Wikipedia does not hold up the MusicBrainz details or playback.
@@ -466,8 +467,8 @@ Lyrics use LRCLIB and require no API credentials. Timestamped lyrics
 follow the local playback position and each displayed line can be used to seek;
 plain lyrics remain available when synchronized content is not returned.
 
-Provider requests start only when the corresponding Info or Lyrics tab is
-opened. Successful results are cached for 30 days, remain available as stale
+Provider requests start on demand when opening the player's Info or Lyrics tab
+or an album or artist detail page. Successful results are cached for 30 days, remain available as stale
 content for another 7 days while a unique background refresh runs, and missing
 results are cached for 24 hours. Repeated failures use exponential backoff.
 Atomic cache locks deduplicate concurrent misses, while configurable
