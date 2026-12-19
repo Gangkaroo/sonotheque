@@ -14,6 +14,22 @@ made available on a trusted local network.
 > The generated code is reviewed, tested, and refined as part of development,
 > but the project should still be treated as actively evolving software.
 
+## Screenshots
+
+### Album details
+
+![Album details for Mezzanine, showing cover artwork, metadata, playback actions, and the track list](docs/screenshots/album-detail.png)
+
+### Album browser
+
+![Album browser showing search and filters above a grid of album covers](docs/screenshots/album-list.png)
+
+### Track details with Info open
+
+![Track details for Angel with the player's Info panel open, showing artist and album information](docs/screenshots/track-detail.png)
+
+The Info panel in this screenshot uses sample enrichment text.
+
 ## Features
 
 ### Library management
