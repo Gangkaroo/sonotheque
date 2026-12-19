@@ -12,7 +12,7 @@ Build a local-first web application that scans configurable music folders, store
 
 - PHP 8.5
 - Laravel 13
-- API Platform 4.3 for Laravel with Eloquent
+- API Platform 4.4 for Laravel with Eloquent
 - PostgreSQL 18
 - Laravel database queues for background scans
 - getID3 for audio metadata, tags, technical information, and embedded artwork
