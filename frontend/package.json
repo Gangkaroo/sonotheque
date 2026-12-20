@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "npm-run-all type-check build-only",
+    "build": "npm run type-check && npm run build-only",
     "build-only": "vite build",
     "type-check": "vue-tsc --build",
     "lint": "eslint . --quiet",
@@ -44,7 +44,6 @@
     "eslint-plugin-vue": "10.10.0",
     "globals": "17.11.0",
     "jsdom": "28.1.0",
-    "npm-run-all2": "8.0.4",
     "sass": "1.102.0",
     "typescript": "6.0.3",
     "typescript-eslint": "8.76.0",
