@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-20
+
+- Add Wikipedia artist biographies and album descriptions to the player Info
+  panel and the album and artist detail pages. Summaries load in the background,
+  share a cache, prefer the app's language, and fall back to English. Longer
+  excerpts can be expanded, and each includes a source link and license.
+- Use MusicBrainz for structured artist and album details. Pace every MusicBrainz
+  request, including fallback searches, and honor the provider cooldown instead
+  of keeping throttled lookups in the longer generic error cache.
+- Remove obsolete Last.fm metadata lookups and their old cache entries on
+  upgrade. Last.fm authorization, scrobbling, and delivery history are unchanged.
+- Upgrade frontend development and packaged builds to Node.js 24 LTS, state
+  management to Pinia 4, linting to ESLint 10, and frontend tests to Vitest 5.
+  Upgrade backend tests to PHPUnit 13 and simplify the frontend build script.
+- Add README screenshots of album browsing, album details, and track details
+  with the Info panel open.
+
 ## 0.6.0 - 2026-12-19
 
 - Suggest existing purchase stores when adding or editing an album copy, while
