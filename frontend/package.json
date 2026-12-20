@@ -32,14 +32,14 @@
     "vuetify": "4.4.1"
   },
   "devDependencies": {
-    "@eslint/js": "9.39.5",
+    "@eslint/js": "10.0.1",
     "@playwright/test": "^1.66.1",
     "@tsconfig/node22": "22.0.6",
     "@types/node": "25.9.3",
     "@vitejs/plugin-vue": "6.1.2",
     "@vue/test-utils": "2.4.11",
     "@vue/tsconfig": "0.9.1",
-    "eslint": "9.39.5",
+    "eslint": "10.17.0",
     "eslint-plugin-vue": "10.10.0",
     "globals": "17.11.0",
     "jsdom": "28.1.0",
