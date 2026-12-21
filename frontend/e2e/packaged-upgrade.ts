@@ -70,7 +70,14 @@ export async function prepareUpgradeFixture() {
 }
 
 export function startBaselineStack() {
-  startStack(baselineDirectory, ['queue'])
+  startStack(baselineDirectory, ['web'])
+}
+
+export function runBaselineScanWorker() {
+  // The legacy entrypoint clears shared cache files. Do not start it alongside another service.
+  compose(baselineDirectory, [
+    'run', '--rm', '--no-deps', 'queue', 'php', 'artisan', 'queue:work', '--once', '--tries=1', '--timeout=0',
+  ])
 }
 
 export function startCurrentStack() {
@@ -78,6 +85,8 @@ export function startCurrentStack() {
     'queue-default',
     'queue-scans',
     'queue-analysis',
+    'scheduler',
+    'web',
   ])
 }
 
@@ -132,7 +141,7 @@ export function currentSourceDirectory() {
   return repositoryDirectory
 }
 
-function startStack(sourceDirectory: string, workerServices: string[]) {
+function startStack(sourceDirectory: string, services: string[]) {
   compose(sourceDirectory, ['build'])
   compose(sourceDirectory, ['up', '-d', 'postgres'])
   compose(sourceDirectory, [
@@ -144,13 +153,7 @@ function startStack(sourceDirectory: string, workerServices: string[]) {
     'migrate',
   ])
   compose(sourceDirectory, ['up', '-d', '--wait', 'backend'])
-  compose(sourceDirectory, [
-    'up',
-    '-d',
-    ...workerServices,
-    'scheduler',
-    'web',
-  ])
+  compose(sourceDirectory, ['up', '-d', ...services])
 }
 
 function compose(sourceDirectory: string, arguments_: string[]) {

@@ -10,6 +10,7 @@ import {
   prepareUpgradeFixture,
   readStorageSentinel,
   removeUpgradeFixture,
+  runBaselineScanWorker,
   startBaselineStack,
   startCurrentStack,
   stopUpgradeStack,
@@ -81,6 +82,7 @@ async function seedBaselineState() {
     method: 'POST',
     body: JSON.stringify({ libraryRootId: String(root.id) }),
   })
+  runBaselineScanWorker()
   await waitForScan(upgradeBaseURL, scan.id)
 
   const tracks = await apiRequest<CatalogCollection<CatalogTrack>>(upgradeBaseURL, '/api/catalog/tracks')

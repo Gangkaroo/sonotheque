@@ -2,8 +2,32 @@
 
 ## Unreleased
 
+## 0.7.1 - 2026-12-21
+
+- Supersede the unpublished 0.7.0 candidate without rewriting its tag. Make the
+  packaged upgrade test run the legacy fixture scan without a shared-cache
+  startup race.
+- Add Repeat for tracks, albums, and playlists, and explain playback modes and
+  visualization with tooltips in the player settings.
+- Add Wikipedia artist biographies and album descriptions to the player Info
+  panel and the album and artist detail pages. Summaries load in the background,
+  share a cache, prefer the app's language, and fall back to English. Longer
+  excerpts can be expanded, and each includes a source link and license.
+- Use MusicBrainz for structured artist and album details. Pace every MusicBrainz
+  request, including fallback searches, and honor the provider cooldown instead
+  of keeping throttled lookups in the longer generic error cache.
+- Remove obsolete Last.fm metadata lookups and their old cache entries on
+  upgrade. Last.fm authorization, scrobbling, and delivery history are unchanged.
+- Upgrade frontend development and packaged builds to Node.js 24 LTS, state
+  management to Pinia 4, linting to ESLint 10, and frontend tests to Vitest 5.
+  Upgrade backend tests to PHPUnit 13 and simplify the frontend build script.
+- Add README screenshots of album browsing, album details, and track details
+  with the Info panel open.
+
 ## 0.7.0 - 2026-12-20
 
+- Unpublished candidate. The packaged upgrade test failed during startup of its
+  legacy fixture; 0.7.1 includes all of its changes.
 - Add Wikipedia artist biographies and album descriptions to the player Info
   panel and the album and artist detail pages. Summaries load in the background,
   share a cache, prefer the app's language, and fall back to English. Longer
