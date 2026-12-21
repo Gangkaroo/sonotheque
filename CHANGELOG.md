@@ -2,8 +2,14 @@
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-21
+
 - Shuffle the tracks within an album or playlist, independently of random catalog
   selection. Repeating a shuffled album or playlist shuffles each pass again.
+- Keep playing the playlist when Shuffle is enabled during a pending random
+  track handoff and the playlist still has tracks left.
+- Preserve manual queue moves when turning Shuffle off, while restoring the
+  original relative order of the other upcoming tracks, even after a refresh.
 
 ## 0.7.1 - 2026-12-21
 
