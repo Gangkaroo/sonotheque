@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Shuffle the tracks within an album or playlist, independently of random catalog
+  selection. Repeating a shuffled album or playlist shuffles each pass again.
+
 ## 0.7.1 - 2026-12-21
 
 - Supersede the unpublished 0.7.0 candidate without rewriting its tag. Make the

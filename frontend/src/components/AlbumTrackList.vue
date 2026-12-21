@@ -102,10 +102,7 @@ function toggleAllTracks() {
 }
 
 function playSelectedTracks() {
-  const [firstTrack] = selectedTracks.value
-  if (!firstTrack) return
-
-  player.playTrack(firstTrack, selectedTracks.value, 'album')
+  player.playTracks(selectedTracks.value, 'album')
 }
 
 function queueSelectedTracks() {

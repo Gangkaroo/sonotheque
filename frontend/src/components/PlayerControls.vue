@@ -264,6 +264,18 @@ function formatTime(value: number) {
                 />
               </template>
             </v-tooltip>
+            <v-tooltip :text="t('player.shuffleHint')" location="top" max-width="280">
+              <template #activator="{ props: tooltipProps }">
+                <v-switch
+                  v-bind="tooltipProps"
+                  :model-value="player.shufflePlay"
+                  color="primary"
+                  hide-details
+                  :label="t('player.shuffle')"
+                  @update:model-value="player.setShufflePlay($event === true)"
+                />
+              </template>
+            </v-tooltip>
             <v-tooltip :text="t('player.repeatHint')" location="top" max-width="280">
               <template #activator="{ props: tooltipProps }">
                 <v-switch

@@ -104,10 +104,7 @@ const artworkStyle = computed(() => ({
   maxHeight: `min(92vh, ${album.value?.artworkHeight ?? 1200}px)`,
 }))
 function playAlbum() {
-  const [firstTrack] = tracks.value
-  if (!firstTrack) return
-
-  player.playTrack(firstTrack, tracks.value, 'album')
+  player.playTracks(tracks.value, 'album')
 }
 
 function queueAlbum() {

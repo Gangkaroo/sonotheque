@@ -930,6 +930,8 @@ export default {
     continuousPlayHint: 'Spielt nach dem Ende der Warteschlange mit einem weiteren Album oder Titel weiter.',
     randomPlay: 'Zufallswiedergabe',
     randomPlayHint: 'Wählt bei aktiver Endloswiedergabe zufällig Alben oder Titel aus. Die Warteschlange wird nicht gemischt.',
+    shuffle: 'Titel mischen',
+    shuffleHint: 'Mischt die Titel eines Albums oder einer Playlist, ohne den aktuellen Titel zu unterbrechen. Bei aktiver Wiederholung wird für jeden Durchlauf neu gemischt.',
     repeat: {
       album: 'Album wiederholen',
       playlist: 'Playlist wiederholen',

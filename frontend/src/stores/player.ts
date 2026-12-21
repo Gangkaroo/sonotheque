@@ -77,6 +77,8 @@ interface PersistedPlayerState {
   continuousPlay?: boolean
   randomPlay?: boolean
   repeatPlay?: boolean
+  shufflePlay?: boolean
+  queueOrder?: number[] | null
   visualizerEnabled?: boolean
   playbackContext?: PlaybackContext
   playbackScope?: CatalogPlaybackScope | null
@@ -105,6 +107,8 @@ export const usePlayerStore = defineStore('player', () => {
   const repeatPlay = ref(persistedState.repeatPlay === true)
   const continuousPlay = ref(!repeatPlay.value && (persistedState.continuousPlay ?? false))
   const randomPlay = ref(!repeatPlay.value && (persistedState.randomPlay ?? false))
+  const shufflePlay = ref(persistedState.shufflePlay === true)
+  const queueOrder = ref(persistedState.queueOrder ?? null)
   const visualizerEnabled = ref(persistedState.visualizerEnabled ?? true)
   const playbackContext = ref<PlaybackContext>(persistedState.playbackContext ?? null)
   const playbackScope = ref<CatalogPlaybackScope | null>(persistedState.playbackScope ?? null)
@@ -127,6 +131,7 @@ export const usePlayerStore = defineStore('player', () => {
     const context = playbackContext.value
     return context === 'album' || context === 'playlist' ? context : 'track'
   })
+  const shufflesQueue = computed(() => shufflePlay.value && repeatTarget.value !== 'track')
   const repeatsQueue = computed(() => repeatPlay.value && repeatTarget.value !== 'track')
   const hasNext = computed(() => currentIndex.value >= 0 && (
     currentIndex.value < queue.value.length - 1 || continuousPlay.value || repeatsQueue.value
@@ -139,11 +144,32 @@ export const usePlayerStore = defineStore('player', () => {
     scope: CatalogPlaybackScope | null = null,
   ) {
     const nextQueue = tracks.length ? [...tracks] : [track]
-    const index = nextQueue.findIndex((item) => item.id === track.id)
+    const index = nextQueue.indexOf(track)
+    const selectedIndex = index >= 0 ? index : nextQueue.findIndex(item => item.id === track.id)
+    startQueue(nextQueue, context, scope, Math.max(0, selectedIndex))
+  }
+
+  function playTracks(
+    tracks: PlayableTrack[],
+    context: 'album' | 'playlist',
+    scope: AlbumPlaybackScope | null = null,
+  ) {
+    if (tracks.length) startQueue([...tracks], context, scope)
+  }
+
+  function startQueue(
+    tracks: PlayableTrack[],
+    context: PlaybackContext,
+    scope: CatalogPlaybackScope | null,
+    selectedIndex?: number,
+  ) {
+    const shuffled = shufflePlay.value && (context === 'album' || context === 'playlist')
+    const order = shuffled ? shuffledIndices(tracks.length, selectedIndex) : null
 
     startNewPlaybackSession()
-    queue.value = nextQueue
-    currentIndex.value = index >= 0 ? index : 0
+    queueOrder.value = order
+    queue.value = order ? order.map(index => tracks[index]!) : tracks
+    currentIndex.value = order ? 0 : selectedIndex ?? 0
     isPlaying.value = true
     playbackState.value = 'loading'
     error.value = null
@@ -153,10 +179,7 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   function playAlbum(album: AlbumPlaybackPayload, scope: AlbumPlaybackScope | null = null) {
-    const [firstTrack] = album.tracks
-    if (!firstTrack) return
-
-    playTrack(firstTrack, album.tracks, 'album', scope)
+    playTracks(album.tracks, 'album', scope)
   }
 
   async function playAlbumById(albumId: number) {
@@ -172,6 +195,10 @@ export const usePlayerStore = defineStore('player', () => {
     if (!tracks.length) return
 
     const wasEmpty = queue.value.length === 0 || currentIndex.value < 0
+    if (queueOrder.value) {
+      const start = queueOrder.value.reduce((max, index) => Math.max(max, index), -1) + 1
+      queueOrder.value = [...queueOrder.value, ...tracks.map((_, index) => start + index)]
+    }
     queue.value = [...queue.value, ...tracks]
 
     if (wasEmpty) {
@@ -181,6 +208,7 @@ export const usePlayerStore = defineStore('player', () => {
       playbackContext.value = context
       playbackScope.value = null
       playbackPosition.value = 0
+      if (shufflesQueue.value) shuffleUpcoming(0)
     }
   }
 
@@ -197,6 +225,7 @@ export const usePlayerStore = defineStore('player', () => {
       return
     }
 
+    queueOrder.value = null
     queue.value = [
       ...queue.value.slice(0, currentIndex.value + 1),
       ...tracks,
@@ -240,6 +269,7 @@ export const usePlayerStore = defineStore('player', () => {
     }
 
     if (removedCurrentTrack) startNewPlaybackSession()
+    queueOrder.value = queueOrder.value?.filter((_, itemIndex) => itemIndex !== index) ?? null
     queue.value = nextQueue
 
     if (!removedCurrentTrack) {
@@ -265,15 +295,19 @@ export const usePlayerStore = defineStore('player', () => {
       || index === targetIndex
     ) return
 
-    const current = currentTrack.value
+    const current = currentIndex.value
     const nextQueue = [...queue.value]
     const item = nextQueue[index]
     if (!item) return
 
     nextQueue.splice(index, 1)
     nextQueue.splice(targetIndex, 0, item)
+    // Explicit queue edits take precedence over the order saved before shuffling.
+    queueOrder.value = null
     queue.value = nextQueue
-    currentIndex.value = current ? queue.value.indexOf(current) : -1
+    if (index === current) currentIndex.value = targetIndex
+    else if (index < current && targetIndex >= current) currentIndex.value -= 1
+    else if (index > current && targetIndex <= current) currentIndex.value += 1
   }
 
   function clearQueue() {
@@ -319,7 +353,7 @@ export const usePlayerStore = defineStore('player', () => {
     }
 
     if ((playbackContext.value === 'track-list' || playbackContext.value === 'playlist')
-      && continuousPlay.value && randomPlay.value) {
+      && !shufflesQueue.value && continuousPlay.value && randomPlay.value) {
       await loadNextTrack(true)
       return
     }
@@ -330,7 +364,7 @@ export const usePlayerStore = defineStore('player', () => {
     }
 
     if (repeatsQueue.value) {
-      playQueueIndex(0)
+      repeatQueue()
       return
     }
 
@@ -358,8 +392,14 @@ export const usePlayerStore = defineStore('player', () => {
     await next()
     // Repeat can be switched on while a catalog continuation is in flight.
     if (repeatPlay.value && sessionKey === playbackSessionKey.value) {
-      playQueueIndex(repeatTarget.value === 'track' ? currentIndex.value : 0)
+      if (repeatsQueue.value) repeatQueue()
+      else playQueueIndex(currentIndex.value)
     }
+  }
+
+  function repeatQueue() {
+    if (shufflesQueue.value) shuffleUpcoming(0, true)
+    playQueueIndex(0)
   }
 
   function pause() {
@@ -376,6 +416,7 @@ export const usePlayerStore = defineStore('player', () => {
 
   function stop() {
     currentIndex.value = -1
+    queueOrder.value = null
     queue.value = []
     isPlaying.value = false
     playbackState.value = 'idle'
@@ -415,6 +456,44 @@ export const usePlayerStore = defineStore('player', () => {
       randomPlay.value = false
     }
     repeatPlay.value = value
+  }
+
+  function setShufflePlay(value: boolean) {
+    if (value === shufflePlay.value) return
+    shufflePlay.value = value
+    if (!value) restoreUpcomingOrder()
+    else if (shufflesQueue.value) shuffleUpcoming(currentIndex.value + 1)
+  }
+
+  function shuffleUpcoming(start: number, requireNewOrder = false) {
+    const count = queue.value.length - start
+    if (count < 2) return
+
+    const indices = shuffledIndices(count).map(index => start + index)
+    if (requireNewOrder && indices.every((index, offset) => index === start + offset)) {
+      const first = indices[0]!
+      indices[0] = indices[1]!
+      indices[1] = first
+    }
+    applyUpcomingOrder(start, indices)
+  }
+
+  function restoreUpcomingOrder() {
+    const order = queueOrder.value
+    if (!order) return
+
+    const start = currentIndex.value + 1
+    const indices = order.slice(start).map((_, index) => start + index)
+      .sort((left, right) => order[left]! - order[right]!)
+    applyUpcomingOrder(start, indices)
+    queueOrder.value = null
+  }
+
+  function applyUpcomingOrder(start: number, indices: number[]) {
+    // Keep an ordinal per queue entry so duplicate tracks can be restored independently.
+    const order = queueOrder.value ?? queue.value.map((_, index) => index)
+    queueOrder.value = [...order.slice(0, start), ...indices.map(index => order[index]!)]
+    queue.value = [...queue.value.slice(0, start), ...indices.map(index => queue.value[index]!)]
   }
 
   function setVisualizerEnabled(value: boolean) {
@@ -506,6 +585,8 @@ export const usePlayerStore = defineStore('player', () => {
       continuousPlay: continuousPlay.value,
       randomPlay: randomPlay.value,
       repeatPlay: repeatPlay.value,
+      shufflePlay: shufflePlay.value,
+      queueOrder: queueOrder.value,
       visualizerEnabled: visualizerEnabled.value,
       playbackContext: playbackContext.value,
       playbackScope: playbackScope.value,
@@ -538,6 +619,7 @@ export const usePlayerStore = defineStore('player', () => {
     continuousPlay,
     randomPlay,
     repeatPlay,
+    shufflePlay,
     repeatTarget,
     visualizerEnabled,
     playbackContext,
@@ -551,6 +633,7 @@ export const usePlayerStore = defineStore('player', () => {
     hasPrevious,
     hasNext,
     playTrack,
+    playTracks,
     playAlbum,
     playAlbumById,
     queueTracks,
@@ -575,6 +658,7 @@ export const usePlayerStore = defineStore('player', () => {
     setContinuousPlay,
     setRandomPlay,
     setRepeatPlay,
+    setShufflePlay,
     setVisualizerEnabled,
     setPlaybackPosition,
     setPlaybackState,
@@ -585,6 +669,17 @@ export const usePlayerStore = defineStore('player', () => {
 
 function errorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : 'Playback could not continue.'
+}
+
+function shuffledIndices(length: number, first?: number) {
+  const indices = Array.from({ length }, (_, index) => index).filter(index => index !== first)
+  for (let index = indices.length - 1; index > 0; index--) {
+    const target = Math.floor(Math.random() * (index + 1))
+    const item = indices[index]!
+    indices[index] = indices[target]!
+    indices[target] = item
+  }
+  return first === undefined ? indices : [first, ...indices]
 }
 
 function readPersistedState(): RestoredPlayerState {
@@ -619,6 +714,12 @@ function readPersistedState(): RestoredPlayerState {
       continuousPlay: playerState.continuousPlay,
       randomPlay: playerState.randomPlay,
       repeatPlay: playerState.repeatPlay,
+      shufflePlay: playerState.shufflePlay,
+      queueOrder: playerState.shufflePlay === true
+        && Array.isArray(playerState.queueOrder)
+        && playerState.queueOrder.length === playerState.queue?.length
+        && playerState.queueOrder.every(index => Number.isSafeInteger(index) && index >= 0)
+        ? playerState.queueOrder : null,
       visualizerEnabled: playerState.visualizerEnabled,
       playbackContext: playerState.playbackContext === 'album'
         || playerState.playbackContext === 'playlist'
@@ -660,6 +761,8 @@ function persistPlayerState(state: PersistedPlayerState) {
       continuousPlay: state.continuousPlay ?? false,
       randomPlay: state.randomPlay ?? false,
       repeatPlay: state.repeatPlay ?? false,
+      shufflePlay: state.shufflePlay ?? false,
+      queueOrder: state.queueOrder ?? null,
       visualizerEnabled: state.visualizerEnabled ?? true,
       playbackContext: state.playbackContext ?? null,
       playbackScope: normalizePlaybackScope(state.playbackScope),

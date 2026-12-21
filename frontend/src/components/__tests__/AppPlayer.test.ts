@@ -203,6 +203,23 @@ describe('AppPlayer playback reporting', () => {
 
     wrapper.unmount()
   })
+
+  it('lets the player settings enable shuffle without turning off repeat', async () => {
+    const { player, wrapper } = await mountPlayer()
+    player.setRepeatPlay(true)
+    await wrapper.get('[aria-label="Player settings"]').trigger('click')
+    await flushPromises()
+
+    const label = [...document.querySelectorAll('label')].find(label => label.textContent?.trim() === 'Shuffle')
+    expect(label?.control).toBeInstanceOf(HTMLInputElement)
+    expect(player.shufflePlay).toBe(false)
+    label?.control?.click()
+    await flushPromises()
+
+    expect(player.shufflePlay).toBe(true)
+    expect(player.repeatPlay).toBe(true)
+    wrapper.unmount()
+  })
 })
 
 async function mountPlayer(startPlayback = true) {

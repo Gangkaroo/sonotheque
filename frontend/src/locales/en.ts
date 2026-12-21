@@ -930,6 +930,8 @@ export default {
     continuousPlayHint: 'Keeps playing by selecting another album or track instead of stopping when the queue ends.',
     randomPlay: 'Random playback',
     randomPlayHint: 'Chooses random albums or tracks when Continuous play is on. It does not shuffle the queue.',
+    shuffle: 'Shuffle',
+    shuffleHint: 'Mixes the track order within an album or playlist without interrupting the current track. With Repeat on, each pass is shuffled again.',
     repeat: {
       album: 'Repeat album',
       playlist: 'Repeat playlist',

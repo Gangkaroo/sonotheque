@@ -82,10 +82,7 @@ const exportMessageVisible = ref(false)
 const canReorder = computed(() => libraryRootScope.selectedRootId === null)
 
 function playPlaylist() {
-  const [firstTrack] = playableTracks.value
-  if (!firstTrack) return
-
-  player.playTrack(firstTrack, playableTracks.value, 'playlist')
+  player.playTracks(playableTracks.value, 'playlist')
 }
 
 function queuePlaylist() {

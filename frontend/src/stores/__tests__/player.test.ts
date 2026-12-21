@@ -25,6 +25,7 @@ const tracks: Track[] = [
     artists: [{ id: 100, name: 'Artist' }],
   },
 ]
+const shuffleTracks = [...tracks, { ...tracks[0]!, id: 3, title: 'Third', streamUrl: '/api/tracks/3/stream' }]
 const emptyAlbumTechnical = {
   fileTypes: [],
   bitrateMinimum: null,
@@ -35,6 +36,7 @@ const emptyAlbumTechnical = {
 
 describe('player store', () => {
   beforeEach(() => {
+    vi.restoreAllMocks()
     vi.useRealTimers()
     setActivePinia(createPinia())
     localStorage.clear()
@@ -673,6 +675,120 @@ describe('player store', () => {
     player.setRandomPlay(true)
     expect(player.repeatPlay).toBe(false)
     expect(player.randomPlay).toBe(true)
+  })
+
+  it.each(['album', 'playlist'] as const)('plays a shuffled %s once per pass and reshuffles on repeat', async (context) => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+    const player = usePlayerStore()
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    expect(player.shufflePlay).toBe(false)
+    player.setShufflePlay(true)
+    player.setRepeatPlay(true)
+    player.playTracks(shuffleTracks, context)
+
+    const played = [player.currentTrack?.id]
+    for (let index = 1; index < shuffleTracks.length; index++) {
+      await player.finishTrack()
+      played.push(player.currentTrack?.id)
+    }
+    expect(played).toEqual([2, 3, 1])
+
+    random.mockReturnValue(0.5)
+    await player.finishTrack()
+    expect(player.currentIndex).toBe(0)
+    expect(player.queue.map(track => track.id)).toEqual([2, 1, 3])
+    expect(player.isPlaying).toBe(true)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('starts on an explicitly selected playlist entry and retains duplicate entries', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const player = usePlayerStore()
+    const duplicate = { ...tracks[0]!, title: 'Duplicate entry' }
+    player.setShufflePlay(true)
+    player.playTrack(duplicate, [...tracks, duplicate], 'playlist')
+
+    expect(player.currentTrack?.title).toBe('Duplicate entry')
+    expect(player.queue.map(track => track.title)).toEqual(['Duplicate entry', 'Second', 'First'])
+  })
+
+  it('changes the repeat order even if the shuffle draws the same order', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.99)
+    const player = usePlayerStore()
+    player.setRepeatPlay(true)
+    player.setShufflePlay(true)
+    player.playTracks(tracks, 'album')
+    expect(player.queue.map(track => track.id)).toEqual([1, 2])
+
+    await player.finishTrack()
+    await player.finishTrack()
+    expect(player.queue.map(track => track.id)).toEqual([2, 1])
+  })
+
+  it('keeps the active session and restores upcoming order after refreshing', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const player = usePlayerStore()
+    player.playTracks(shuffleTracks, 'album')
+    player.setPlaybackPosition(27)
+    const sessionKey = player.playbackSessionKey
+
+    player.setShufflePlay(true)
+    expect(player.queue.map(track => track.id)).toEqual([1, 3, 2])
+    expect(player.playbackSessionKey).toBe(sessionKey)
+    expect(player.playbackPosition).toBe(27)
+
+    setActivePinia(createPinia())
+    const restored = usePlayerStore()
+    expect(restored.shufflePlay).toBe(true)
+    expect(restored.queue.map(track => track.id)).toEqual([1, 3, 2])
+    restored.setShufflePlay(false)
+    expect(restored.queue.map(track => track.id)).toEqual([1, 2, 3])
+    expect(restored.playbackPosition).toBe(27)
+    await restored.finishTrack()
+    expect(restored.currentTrack?.id).toBe(2)
+  })
+
+  it('finishes a shuffled playlist before selecting a random catalog track', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const player = usePlayerStore()
+    const randomTrack = { ...tracks[0]!, id: 4 }
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(randomTrack)))
+    vi.stubGlobal('fetch', fetch)
+    player.setContinuousPlay(true)
+    player.setRandomPlay(true)
+    player.setShufflePlay(true)
+    player.playTracks(shuffleTracks, 'playlist')
+
+    await player.finishTrack()
+    expect(player.currentTrack?.id).toBe(3)
+    await player.finishTrack()
+    expect(player.currentTrack?.id).toBe(1)
+    expect(fetch).not.toHaveBeenCalled()
+
+    await player.finishTrack()
+    expect(fetch).toHaveBeenCalledWith('/api/catalog/playback/tracks/random?exclude=1', expect.any(Object))
+    expect(player.currentTrack?.id).toBe(4)
+    expect(player.shufflePlay).toBe(true)
+  })
+
+  it.each([false, true])('shuffles each new album during continuous playback (random: %s)', async (random) => {
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const player = usePlayerStore()
+    const nextTracks = shuffleTracks.map(track => ({ ...track, album: { id: 11, title: 'Next album' } }))
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ tracks: nextTracks })))
+    vi.stubGlobal('fetch', fetch)
+    player.setShufflePlay(true)
+    player.setContinuousPlay(true)
+    player.setRandomPlay(random)
+    player.playAlbum({ id: 10, title: 'Album', tracks: [tracks[0]!] })
+
+    await player.finishTrack()
+    expect(fetch).toHaveBeenCalledWith(random
+      ? '/api/catalog/playback/albums/random?exclude=10'
+      : '/api/catalog/playback/albums/10/next', expect.any(Object))
+    expect(player.currentTrack?.album.id).toBe(11)
+    expect(player.queue.map(track => track.id)).toEqual([2, 3, 1])
   })
 
   it('restarts the current track with a fresh play session without trapping manual Next', async () => {
