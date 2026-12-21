@@ -122,6 +122,7 @@ export const usePlayerStore = defineStore('player', () => {
       : null,
   )
   const loadingNext = ref(false)
+  let pendingTrackContinuation: { sessionKey: string; controller: AbortController } | null = null
 
   const currentTrack = computed(() => {
     return currentIndex.value >= 0 ? queue.value[currentIndex.value] ?? null : null
@@ -302,8 +303,7 @@ export const usePlayerStore = defineStore('player', () => {
 
     nextQueue.splice(index, 1)
     nextQueue.splice(targetIndex, 0, item)
-    // Explicit queue edits take precedence over the order saved before shuffling.
-    queueOrder.value = null
+    if (queueOrder.value) queueOrder.value = moveInUnshuffledOrder(queueOrder.value, index, targetIndex)
     queue.value = nextQueue
     if (index === current) currentIndex.value = targetIndex
     else if (index < current && targetIndex >= current) currentIndex.value -= 1
@@ -461,8 +461,21 @@ export const usePlayerStore = defineStore('player', () => {
   function setShufflePlay(value: boolean) {
     if (value === shufflePlay.value) return
     shufflePlay.value = value
-    if (!value) restoreUpcomingOrder()
-    else if (shufflesQueue.value) shuffleUpcoming(currentIndex.value + 1)
+    if (!value) {
+      restoreUpcomingOrder()
+      return
+    }
+    if (!shufflesQueue.value) return
+
+    const nextIndex = currentIndex.value + 1
+    shuffleUpcoming(nextIndex)
+    if (nextIndex < queue.value.length && pendingTrackContinuation?.sessionKey === playbackSessionKey.value) {
+      const { controller } = pendingTrackContinuation
+      pendingTrackContinuation = null
+      loadingNext.value = false
+      controller.abort()
+      playQueueIndex(nextIndex)
+    }
   }
 
   function shuffleUpcoming(start: number, requireNewOrder = false) {
@@ -560,19 +573,25 @@ export const usePlayerStore = defineStore('player', () => {
   async function loadNextTrack(random: boolean) {
     if (!currentTrack.value || loadingNext.value) return
 
+    const request = { sessionKey: playbackSessionKey.value, controller: new AbortController() }
+    pendingTrackContinuation = request
     loadingNext.value = true
-    const sessionKey = playbackSessionKey.value
+    const canApply = () => pendingTrackContinuation === request
+      && !repeatPlay.value && request.sessionKey === playbackSessionKey.value
     try {
       const scope = playbackScope.value?.type === 'tracks' ? playbackScope.value : null
       const path = random
         ? catalogPlaybackPath('/catalog/playback/tracks/random', scope, { exclude: currentTrack.value.id })
         : catalogPlaybackPath(`/catalog/playback/tracks/${currentTrack.value.id}/next`, scope)
-      const track = await apiRequest<PlayableTrack>(path)
-      if (!repeatPlay.value && sessionKey === playbackSessionKey.value) playTrack(track, [track], 'track-list', scope)
+      const track = await apiRequest<PlayableTrack>(path, { signal: request.controller.signal })
+      if (canApply()) playTrack(track, [track], 'track-list', scope)
     } catch (cause) {
-      if (!repeatPlay.value && sessionKey === playbackSessionKey.value) setError(errorMessage(cause))
+      if (canApply()) setError(errorMessage(cause))
     } finally {
-      loadingNext.value = false
+      if (pendingTrackContinuation === request) {
+        pendingTrackContinuation = null
+        loadingNext.value = false
+      }
     }
   }
 
@@ -669,6 +688,19 @@ export const usePlayerStore = defineStore('player', () => {
 
 function errorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : 'Playback could not continue.'
+}
+
+function moveInUnshuffledOrder(order: number[], index: number, targetIndex: number) {
+  const shuffled = [...order]
+  const [moved] = shuffled.splice(index, 1)
+  // Insert before the same successor in both orders, leaving all other ranks relative to each other.
+  const successor = shuffled[targetIndex]
+  const unshuffled = [...shuffled].sort((left, right) => left - right)
+  const insertion = successor === undefined ? unshuffled.length : unshuffled.indexOf(successor)
+  unshuffled.splice(insertion, 0, moved!)
+  shuffled.splice(targetIndex, 0, moved!)
+  const ranks = new Map(unshuffled.map((rank, newRank) => [rank, newRank]))
+  return shuffled.map(rank => ranks.get(rank)!)
 }
 
 function shuffledIndices(length: number, first?: number) {

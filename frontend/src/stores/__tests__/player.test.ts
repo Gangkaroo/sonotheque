@@ -772,6 +772,70 @@ describe('player store', () => {
     expect(player.shufflePlay).toBe(true)
   })
 
+  it('continues the playlist when shuffle is enabled during a pending random handoff', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const request = Promise.withResolvers<Response>()
+    const fetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(() => request.promise)
+    vi.stubGlobal('fetch', fetch)
+    const player = usePlayerStore()
+    player.setContinuousPlay(true)
+    player.setRandomPlay(true)
+    player.playTracks(shuffleTracks, 'playlist')
+
+    const finishing = player.finishTrack()
+    expect(player.loadingNext).toBe(true)
+    player.setShufflePlay(true)
+
+    expect(fetch.mock.calls[0]?.[1].signal?.aborted).toBe(true)
+    expect(player.loadingNext).toBe(false)
+    expect(player.currentTrack?.id).toBe(3)
+
+    request.resolve(new Response(JSON.stringify({ ...tracks[0], id: 4 })))
+    await finishing
+    expect(player.playbackContext).toBe('playlist')
+    expect(player.currentTrack?.id).toBe(3)
+    await player.finishTrack()
+    expect(player.currentTrack?.id).toBe(2)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('preserves a pending catalog handoff when shuffle is enabled on the last playlist track', async () => {
+    const request = Promise.withResolvers<Response>()
+    vi.stubGlobal('fetch', vi.fn(() => request.promise))
+    const player = usePlayerStore()
+    player.setContinuousPlay(true)
+    player.setRandomPlay(true)
+    player.playTrack(tracks[1]!, tracks, 'playlist')
+
+    const finishing = player.finishTrack()
+    player.setShufflePlay(true)
+    expect(player.loadingNext).toBe(true)
+    request.resolve(new Response(JSON.stringify({ ...tracks[0], id: 4 })))
+    await finishing
+
+    expect(player.currentTrack?.id).toBe(4)
+    expect(player.shufflePlay).toBe(true)
+  })
+
+  it('restores untouched tracks and retains a manual move after refreshing a shuffled queue', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const player = usePlayerStore()
+    const fourth = { ...tracks[0]!, id: 4, title: 'Fourth' }
+    const fifth = { ...tracks[0]!, id: 5, title: 'Fifth' }
+    player.playTracks([...shuffleTracks, fourth, fifth], 'playlist')
+    player.setShufflePlay(true)
+    expect(player.queue.map(track => track.id)).toEqual([1, 3, 4, 5, 2])
+
+    player.moveQueuedTrack(2, 4)
+    expect(player.queue.map(track => track.id)).toEqual([1, 3, 5, 2, 4])
+    setActivePinia(createPinia())
+    const restored = usePlayerStore()
+    restored.setShufflePlay(false)
+
+    expect(restored.currentTrack?.id).toBe(1)
+    expect(restored.queue.map(track => track.id)).toEqual([1, 2, 3, 5, 4])
+  })
+
   it.each([false, true])('shuffles each new album during continuous playback (random: %s)', async (random) => {
     vi.spyOn(Math, 'random').mockReturnValue(0)
     const player = usePlayerStore()
