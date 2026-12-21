@@ -85,11 +85,11 @@ function playPlaylist() {
   const [firstTrack] = playableTracks.value
   if (!firstTrack) return
 
-  player.playTrack(firstTrack, playableTracks.value, 'track-list')
+  player.playTrack(firstTrack, playableTracks.value, 'playlist')
 }
 
 function queuePlaylist() {
-  player.queueTracks(playableTracks.value, 'track-list')
+  player.queueTracks(playableTracks.value, 'playlist')
 }
 
 function handlePlaylistExported(result: PlaylistFileExportResult) {

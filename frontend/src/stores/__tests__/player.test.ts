@@ -656,6 +656,98 @@ describe('player store', () => {
     expect(player.currentTrack?.title).toBe('Second')
   })
 
+  it('makes repeat mutually exclusive with continuous and random playback', () => {
+    const player = usePlayerStore()
+    expect(player.repeatPlay).toBe(false)
+    player.setContinuousPlay(true)
+    player.setRandomPlay(true)
+
+    player.setRepeatPlay(true)
+    expect(player.repeatPlay).toBe(true)
+    expect(player.continuousPlay).toBe(false)
+    expect(player.randomPlay).toBe(false)
+
+    player.setContinuousPlay(true)
+    expect(player.repeatPlay).toBe(false)
+    player.setRepeatPlay(true)
+    player.setRandomPlay(true)
+    expect(player.repeatPlay).toBe(false)
+    expect(player.randomPlay).toBe(true)
+  })
+
+  it('restarts the current track with a fresh play session without trapping manual Next', async () => {
+    const player = usePlayerStore()
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    player.playTrack(tracks[0], tracks, 'track-list')
+    player.setRepeatPlay(true)
+    const sessionKey = player.playbackSessionKey
+    player.markCurrentPlayCounted(sessionKey)
+    player.setListenedPlaybackMs(60_000)
+    player.setPlaybackPosition(60)
+
+    await player.finishTrack()
+
+    expect(player.currentTrack?.id).toBe(tracks[0].id)
+    expect(player.playbackSessionKey).not.toBe(sessionKey)
+    expect(player.countedPlaySessionKey).toBeNull()
+    expect(player.listenedPlaybackMs).toBe(0)
+    expect(player.playbackPosition).toBe(0)
+    expect(player.playbackState).toBe('loading')
+
+    await player.next()
+    expect(player.currentTrack?.id).toBe(tracks[1].id)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it.each(['album', 'playlist'] as const)('loops the current %s queue in order', async (context) => {
+    const player = usePlayerStore()
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    player.playTrack(tracks[0], tracks, context)
+    player.setRepeatPlay(true)
+    expect(player.repeatTarget).toBe(context)
+
+    await player.finishTrack()
+    expect(player.currentIndex).toBe(1)
+    expect(player.hasNext).toBe(true)
+    await player.finishTrack()
+    expect(player.currentIndex).toBe(0)
+    expect(player.isPlaying).toBe(true)
+    expect(player.queue.map((track) => track.id)).toEqual([1, 2])
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('restores repeat and playlist context after refreshing', async () => {
+    const player = usePlayerStore()
+    player.playTrack(tracks[1], tracks, 'playlist')
+    player.setRepeatPlay(true)
+
+    setActivePinia(createPinia())
+    const restored = usePlayerStore()
+    expect(restored.repeatPlay).toBe(true)
+    expect(restored.repeatTarget).toBe('playlist')
+    await restored.finishTrack()
+    expect(restored.currentIndex).toBe(0)
+  })
+
+  it('ignores a pending catalog continuation if repeat is enabled as the album ends', async () => {
+    const request = Promise.withResolvers<Response>()
+    vi.stubGlobal('fetch', vi.fn(() => request.promise))
+    const player = usePlayerStore()
+    player.playTrack(tracks[1], tracks, 'album')
+    player.setContinuousPlay(true)
+
+    const finishing = player.finishTrack()
+    expect(player.loadingNext).toBe(true)
+    player.setRepeatPlay(true)
+    request.resolve(new Response(JSON.stringify({ tracks: [{ ...tracks[0], id: 3 }] })))
+    await finishing
+
+    expect(player.currentTrack?.id).toBe(tracks[0].id)
+    expect(player.playbackState).toBe('loading')
+  })
+
   it('allows media events to update playback state', () => {
     const player = usePlayerStore()
 

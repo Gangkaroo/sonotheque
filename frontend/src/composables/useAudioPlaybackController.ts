@@ -229,7 +229,7 @@ export function useAudioPlaybackController() {
     suspendListenedPlayback(audio.value?.currentTime)
     maybeRecordCountedPlay()
     player.setPlaybackPosition(0)
-    void player.next()
+    void player.finishTrack()
   }
 
   function onLoadedMetadata(event?: Event) {

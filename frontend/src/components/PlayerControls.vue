@@ -240,24 +240,53 @@ function formatTime(value: number) {
             </v-tooltip>
           </template>
           <v-card class="player-settings pa-4" min-width="260">
-            <v-switch
-              v-model="player.continuousPlay"
-              color="primary"
-              hide-details
-              :label="t('player.continuousPlay')"
-            />
-            <v-switch
-              v-model="player.randomPlay"
-              color="primary"
-              hide-details
-              :label="t('player.randomPlay')"
-            />
-            <v-switch
-              v-model="player.visualizerEnabled"
-              color="primary"
-              hide-details
-              :label="t('player.visualizer')"
-            />
+            <v-tooltip :text="t('player.continuousPlayHint')" location="top" max-width="280">
+              <template #activator="{ props: tooltipProps }">
+                <v-switch
+                  v-bind="tooltipProps"
+                  :model-value="player.continuousPlay"
+                  color="primary"
+                  hide-details
+                  :label="t('player.continuousPlay')"
+                  @update:model-value="player.setContinuousPlay($event === true)"
+                />
+              </template>
+            </v-tooltip>
+            <v-tooltip :text="t('player.randomPlayHint')" location="top" max-width="280">
+              <template #activator="{ props: tooltipProps }">
+                <v-switch
+                  v-bind="tooltipProps"
+                  :model-value="player.randomPlay"
+                  color="primary"
+                  hide-details
+                  :label="t('player.randomPlay')"
+                  @update:model-value="player.setRandomPlay($event === true)"
+                />
+              </template>
+            </v-tooltip>
+            <v-tooltip :text="t('player.repeatHint')" location="top" max-width="280">
+              <template #activator="{ props: tooltipProps }">
+                <v-switch
+                  v-bind="tooltipProps"
+                  :model-value="player.repeatPlay"
+                  color="primary"
+                  hide-details
+                  :label="t(`player.repeat.${player.repeatTarget}`)"
+                  @update:model-value="player.setRepeatPlay($event === true)"
+                />
+              </template>
+            </v-tooltip>
+            <v-tooltip :text="t('player.visualizerHint')" location="top" max-width="280">
+              <template #activator="{ props: tooltipProps }">
+                <v-switch
+                  v-bind="tooltipProps"
+                  v-model="player.visualizerEnabled"
+                  color="primary"
+                  hide-details
+                  :label="t('player.visualizer')"
+                />
+              </template>
+            </v-tooltip>
             <v-divider class="my-3" />
             <div class="d-flex align-center ga-3">
               <v-icon icon="mdi-volume-high" />

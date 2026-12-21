@@ -74,6 +74,6 @@ describe('PlaylistTrackList', () => {
     await wrapper.get('button[aria-label="Play"]').trigger('click')
 
     expect(loadMemberships).toHaveBeenCalledWith([11])
-    expect(playTrack).toHaveBeenCalledWith(playlist.items[0]?.track, [playlist.items[0]?.track], 'track-list')
+    expect(playTrack).toHaveBeenCalledWith(playlist.items[0]?.track, [playlist.items[0]?.track], 'playlist')
   })
 })

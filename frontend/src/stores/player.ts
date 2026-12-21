@@ -6,7 +6,7 @@ import { withLibraryRootScope } from '@/stores/libraryRootScope'
 import type { AlbumDetail, AlbumPlaybackPayload, Track } from '@/stores/catalog'
 
 export type PlayableTrack = Track
-export type PlaybackContext = 'album' | 'track-list' | null
+export type PlaybackContext = 'album' | 'playlist' | 'track-list' | null
 export type PlaybackState = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'error'
 export type AlbumPlaybackSort = 'artist' | 'title' | 'year_asc' | 'year_desc' | 'plays' | 'last_played' | 'added'
 export type TrackPlaybackSort = 'album' | 'title' | 'year_asc' | 'year_desc' | 'plays' | 'last_played' | 'added'
@@ -76,6 +76,7 @@ interface PersistedPlayerState {
   volume?: number
   continuousPlay?: boolean
   randomPlay?: boolean
+  repeatPlay?: boolean
   visualizerEnabled?: boolean
   playbackContext?: PlaybackContext
   playbackScope?: CatalogPlaybackScope | null
@@ -101,8 +102,9 @@ export const usePlayerStore = defineStore('player', () => {
   const playbackState = ref<PlaybackState>(currentIndex.value >= 0 ? shouldRestorePlayback ? 'loading' : 'paused' : 'idle')
   const error = ref<string | null>(null)
   const volume = ref(clampVolume(persistedState.volume ?? 1))
-  const continuousPlay = ref(persistedState.continuousPlay ?? false)
-  const randomPlay = ref(persistedState.randomPlay ?? false)
+  const repeatPlay = ref(persistedState.repeatPlay === true)
+  const continuousPlay = ref(!repeatPlay.value && (persistedState.continuousPlay ?? false))
+  const randomPlay = ref(!repeatPlay.value && (persistedState.randomPlay ?? false))
   const visualizerEnabled = ref(persistedState.visualizerEnabled ?? true)
   const playbackContext = ref<PlaybackContext>(persistedState.playbackContext ?? null)
   const playbackScope = ref<CatalogPlaybackScope | null>(persistedState.playbackScope ?? null)
@@ -121,7 +123,14 @@ export const usePlayerStore = defineStore('player', () => {
     return currentIndex.value >= 0 ? queue.value[currentIndex.value] ?? null : null
   })
   const hasPrevious = computed(() => currentIndex.value > 0)
-  const hasNext = computed(() => currentIndex.value >= 0 && (currentIndex.value < queue.value.length - 1 || continuousPlay.value))
+  const repeatTarget = computed(() => {
+    const context = playbackContext.value
+    return context === 'album' || context === 'playlist' ? context : 'track'
+  })
+  const repeatsQueue = computed(() => repeatPlay.value && repeatTarget.value !== 'track')
+  const hasNext = computed(() => currentIndex.value >= 0 && (
+    currentIndex.value < queue.value.length - 1 || continuousPlay.value || repeatsQueue.value
+  ))
 
   function playTrack(
     track: PlayableTrack,
@@ -309,18 +318,19 @@ export const usePlayerStore = defineStore('player', () => {
       return
     }
 
-    if (playbackContext.value === 'track-list' && continuousPlay.value && randomPlay.value) {
+    if ((playbackContext.value === 'track-list' || playbackContext.value === 'playlist')
+      && continuousPlay.value && randomPlay.value) {
       await loadNextTrack(true)
       return
     }
 
     if (currentIndex.value < queue.value.length - 1) {
-      startNewPlaybackSession()
-      currentIndex.value += 1
-      isPlaying.value = true
-      playbackState.value = 'loading'
-      error.value = null
-      playbackPosition.value = 0
+      playQueueIndex(currentIndex.value + 1)
+      return
+    }
+
+    if (repeatsQueue.value) {
+      playQueueIndex(0)
       return
     }
 
@@ -336,6 +346,20 @@ export const usePlayerStore = defineStore('player', () => {
     }
 
     await loadNextTrack(randomPlay.value)
+  }
+
+  async function finishTrack() {
+    if (repeatPlay.value && repeatTarget.value === 'track') {
+      playQueueIndex(currentIndex.value)
+      return
+    }
+
+    const sessionKey = playbackSessionKey.value
+    await next()
+    // Repeat can be switched on while a catalog continuation is in flight.
+    if (repeatPlay.value && sessionKey === playbackSessionKey.value) {
+      playQueueIndex(repeatTarget.value === 'track' ? currentIndex.value : 0)
+    }
   }
 
   function pause() {
@@ -376,11 +400,21 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   function setContinuousPlay(value: boolean) {
+    if (value) repeatPlay.value = false
     continuousPlay.value = value
   }
 
   function setRandomPlay(value: boolean) {
+    if (value) repeatPlay.value = false
     randomPlay.value = value
+  }
+
+  function setRepeatPlay(value: boolean) {
+    if (value) {
+      continuousPlay.value = false
+      randomPlay.value = false
+    }
+    repeatPlay.value = value
   }
 
   function setVisualizerEnabled(value: boolean) {
@@ -429,15 +463,16 @@ export const usePlayerStore = defineStore('player', () => {
     if (!currentTrack.value?.album?.id || loadingNext.value) return
 
     loadingNext.value = true
+    const sessionKey = playbackSessionKey.value
     try {
       const scope = playbackScope.value?.type === 'albums' ? playbackScope.value : null
       const path = random
         ? catalogPlaybackPath('/catalog/playback/albums/random', scope, { exclude: currentTrack.value.album.id })
         : catalogPlaybackPath(`/catalog/playback/albums/${currentTrack.value.album.id}/next`, scope)
       const album = await apiRequest<AlbumPlaybackPayload>(path)
-      playAlbum(album, scope)
+      if (!repeatPlay.value && sessionKey === playbackSessionKey.value) playAlbum(album, scope)
     } catch (cause) {
-      setError(errorMessage(cause))
+      if (!repeatPlay.value && sessionKey === playbackSessionKey.value) setError(errorMessage(cause))
     } finally {
       loadingNext.value = false
     }
@@ -447,15 +482,16 @@ export const usePlayerStore = defineStore('player', () => {
     if (!currentTrack.value || loadingNext.value) return
 
     loadingNext.value = true
+    const sessionKey = playbackSessionKey.value
     try {
       const scope = playbackScope.value?.type === 'tracks' ? playbackScope.value : null
       const path = random
         ? catalogPlaybackPath('/catalog/playback/tracks/random', scope, { exclude: currentTrack.value.id })
         : catalogPlaybackPath(`/catalog/playback/tracks/${currentTrack.value.id}/next`, scope)
       const track = await apiRequest<PlayableTrack>(path)
-      playTrack(track, [track], 'track-list', scope)
+      if (!repeatPlay.value && sessionKey === playbackSessionKey.value) playTrack(track, [track], 'track-list', scope)
     } catch (cause) {
-      setError(errorMessage(cause))
+      if (!repeatPlay.value && sessionKey === playbackSessionKey.value) setError(errorMessage(cause))
     } finally {
       loadingNext.value = false
     }
@@ -469,6 +505,7 @@ export const usePlayerStore = defineStore('player', () => {
       volume: volume.value,
       continuousPlay: continuousPlay.value,
       randomPlay: randomPlay.value,
+      repeatPlay: repeatPlay.value,
       visualizerEnabled: visualizerEnabled.value,
       playbackContext: playbackContext.value,
       playbackScope: playbackScope.value,
@@ -500,6 +537,8 @@ export const usePlayerStore = defineStore('player', () => {
     volume,
     continuousPlay,
     randomPlay,
+    repeatPlay,
+    repeatTarget,
     visualizerEnabled,
     playbackContext,
     playbackScope,
@@ -527,6 +566,7 @@ export const usePlayerStore = defineStore('player', () => {
     playRandomTrack,
     previous,
     next,
+    finishTrack,
     pause,
     resume,
     stop,
@@ -534,6 +574,7 @@ export const usePlayerStore = defineStore('player', () => {
     setVolume,
     setContinuousPlay,
     setRandomPlay,
+    setRepeatPlay,
     setVisualizerEnabled,
     setPlaybackPosition,
     setPlaybackState,
@@ -577,8 +618,11 @@ function readPersistedState(): RestoredPlayerState {
       volume: playerState.volume,
       continuousPlay: playerState.continuousPlay,
       randomPlay: playerState.randomPlay,
+      repeatPlay: playerState.repeatPlay,
       visualizerEnabled: playerState.visualizerEnabled,
-      playbackContext: playerState.playbackContext === 'album' || playerState.playbackContext === 'track-list'
+      playbackContext: playerState.playbackContext === 'album'
+        || playerState.playbackContext === 'playlist'
+        || playerState.playbackContext === 'track-list'
         ? playerState.playbackContext
         : null,
       playbackScope: normalizePlaybackScope(playerState.playbackScope),
@@ -615,6 +659,7 @@ function persistPlayerState(state: PersistedPlayerState) {
       volume: clampVolume(state.volume ?? 1),
       continuousPlay: state.continuousPlay ?? false,
       randomPlay: state.randomPlay ?? false,
+      repeatPlay: state.repeatPlay ?? false,
       visualizerEnabled: state.visualizerEnabled ?? true,
       playbackContext: state.playbackContext ?? null,
       playbackScope: normalizePlaybackScope(state.playbackScope),

@@ -71,7 +71,7 @@ function toggleTrack(track: Track) {
     return
   }
 
-  player.playTrack(track, playableTracks.value, 'track-list')
+  player.playTrack(track, playableTracks.value, 'playlist')
 }
 
 function openAddToPlaylist(track: Track) {
