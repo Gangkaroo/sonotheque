@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Buffer the next queued track before it starts and retain the previous track for
+  quicker navigation. Start manual track switches as soon as the browser can play them.
+
 ## 0.8.0 - 2026-12-21
 
 - Shuffle the tracks within an album or playlist, independently of random catalog

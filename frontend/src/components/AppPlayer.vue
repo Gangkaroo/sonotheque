@@ -25,7 +25,6 @@ const player = usePlayerStore()
 const playlists = usePlaylistsStore()
 const {
   audio,
-  currentPlayKey,
   currentTime,
   duration,
   onCanPlay,
@@ -35,10 +34,12 @@ const {
   onLoading,
   onPause,
   onPlaying,
+  prepareUpcomingAudio,
   onSeeked,
   onSeeking,
   playbackStateText,
   seekTo,
+  setAudioSlot,
   showSeekLoading,
   togglePlayback,
   updateDuration,
@@ -256,29 +257,29 @@ async function createPlaylistFromQueue() {
 </script>
 
 <template>
-  <v-footer v-if="player.currentTrack" app border class="player-footer" :class="{ 'is-collapsed': playerCollapsed }">
-    <audio
-      :key="currentPlayKey ?? undefined"
-      ref="audio"
-      :data-play-key="currentPlayKey ?? ''"
-      :src="player.currentTrack.streamUrl"
-      preload="metadata"
-      :volume="player.volume"
-      @canplay="onCanPlay"
-      @durationchange="updateDuration"
-      @ended="onEnded"
-      @error="onError"
-      @loadedmetadata="onLoadedMetadata"
-      @loadstart="onLoading"
-      @pause="onPause"
-      @playing="onPlaying"
-      @seeked="onSeeked"
-      @seeking="onSeeking"
-      @stalled="onLoading"
-      @timeupdate="updateProgress"
-      @waiting="onLoading"
-    />
+  <audio
+    v-for="slot in 3"
+    :key="slot"
+    :ref="element => setAudioSlot(slot - 1, element as HTMLAudioElement | null)"
+    hidden
+    preload="none"
+    @canplay="onCanPlay"
+    @durationchange="updateDuration"
+    @ended="onEnded"
+    @error="onError"
+    @loadedmetadata="onLoadedMetadata"
+    @loadstart="onLoading"
+    @pause="onPause"
+    @playing="onPlaying"
+    @progress="prepareUpcomingAudio"
+    @seeked="onSeeked"
+    @seeking="onSeeking"
+    @stalled="onLoading"
+    @timeupdate="updateProgress"
+    @waiting="onLoading"
+  />
 
+  <v-footer v-if="player.currentTrack" app border class="player-footer" :class="{ 'is-collapsed': playerCollapsed }">
     <PlayerControls
       v-model:collapsed="playerCollapsed"
       :album-artwork-thumbnail-url="albumArtworkThumbnailUrl"

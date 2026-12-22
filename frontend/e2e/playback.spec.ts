@@ -25,7 +25,7 @@ test('streams, seeks, pauses, and resumes a packaged track', async ({ page }) =>
   expect(response.headers()['accept-ranges']).toBe('bytes')
 
   const player = page.locator('.player-footer')
-  const audio = player.locator('audio')
+  const audio = page.locator('audio[data-play-key]')
   await expect(player.getByRole('link', { name: '01 - Fixture Track', exact: true })).toBeVisible()
   await expect.poll(() => mediaState(audio, 'paused')).toBe(false)
   await expect.poll(() => mediaTime(audio)).toBeGreaterThan(0.25)
@@ -49,7 +49,7 @@ test('progresses the queue after seeking and restores playback after refresh', a
   await page.getByRole('button', { name: 'Play folder', exact: true }).click()
 
   const player = page.locator('.player-footer')
-  const audio = player.locator('audio')
+  const audio = page.locator('audio[data-play-key]')
   await expect(player.getByRole('link', { name: '01 - Fixture Track', exact: true })).toBeVisible()
   await expect(player.getByRole('button', { name: 'Next track' })).toBeEnabled()
 
@@ -65,7 +65,7 @@ test('progresses the queue after seeking and restores playback after refresh', a
   await page.reload()
 
   const restoredPlayer = page.locator('.player-footer')
-  const restoredAudio = restoredPlayer.locator('audio')
+  const restoredAudio = page.locator('audio[data-play-key]')
   await expect(restoredPlayer.getByRole('link', { name: '02 - Second Fixture Track', exact: true })).toBeVisible()
   await expect.poll(() => mediaTime(restoredAudio)).toBeGreaterThanOrEqual(positionBeforeRefresh - 1.5)
   await expect.poll(() => mediaState(restoredAudio, 'paused')).toBe(false)

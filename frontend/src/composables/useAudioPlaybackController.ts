@@ -1,4 +1,4 @@
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { apiRequest } from '@/api/client'
@@ -27,6 +27,7 @@ const PLAYBACK_ERROR_RETRY_MS = 250
 const PLAYBACK_PROGRESS_CHECK_MS = 2000
 const PLAYBACK_STALL_TIMEOUT_MS = 10000
 const MAXIMUM_STALL_RECOVERY_ATTEMPTS = 2
+const PRELOAD_AHEAD_SECONDS = 15
 
 interface TrackPlayResponse {
   counted: boolean
@@ -40,7 +41,8 @@ export function useAudioPlaybackController() {
   const playlists = usePlaylistsStore()
   const statistics = useStatisticsStore()
   const listenedPlayback = new PlaybackListenAccumulator(player.listenedPlaybackMs)
-  const audio = ref<HTMLAudioElement | null>(null)
+  const audio = shallowRef<HTMLAudioElement | null>(null)
+  const audioSlots: Array<HTMLAudioElement | null> = [null, null, null]
   const currentTime = ref(player.playbackPosition)
   const duration = ref(0)
   const restoredTrackId = ref<number | null>(null)
@@ -53,6 +55,8 @@ export function useAudioPlaybackController() {
   const currentPlayKey = computed(() => player.currentTrack
     ? `${player.currentTrack.id}:${player.playbackSessionKey}`
     : null)
+  const previousUrl = computed(() => player.queue[player.currentIndex - 1]?.streamUrl)
+  const nextUrl = computed(() => player.upcomingTrack?.streamUrl)
   const playbackStateText = computed(() => {
     if (player.error) return player.error
     if (player.playbackState === 'ended') return t('player.states.ended')
@@ -74,30 +78,123 @@ export function useAudioPlaybackController() {
   let removeMediaSessionHandlers: () => void = () => undefined
   let playbackAttemptId = 0
 
-  watch(
-    currentPlayKey,
-    (playKey) => {
-      releasePreviousMediaSource(playKey)
-      playbackAttemptId += 1
-      clearPlaybackHandoffTimers()
-      clearPlaybackErrorRetry()
-      playbackErrorRetryKey = null
-      clearSeekFeedback()
-      restoredTrackId.value = null
-      reportedPlayKey.value = null
-      nextPlayReportListenedMs = 0
-      listenedPlayback.reset(player.listenedPlaybackMs)
-      currentTime.value = player.playbackPosition
-      resetPlaybackProgressWatchdog(player.playbackPosition)
-      duration.value = 0
-      isRestoringPosition.value = player.playbackPosition > 0
-      resumeAfterMetadata.value = player.isPlaying
+  watch(currentPlayKey, switchAudioSource)
+  watch([previousUrl, nextUrl], refreshStandbyAudio, { flush: 'post' })
+
+  function switchAudioSource(playKey: string | null) {
+    const previous = audio.value
+    const url = player.currentTrack?.streamUrl
+    const buffered = url ? findStandbyAudio(url) : undefined
+    const element = buffered ?? findFreeAudioSlot()
+    audio.value = null
+    if (previous) {
+      delete previous.dataset.playKey
+      previous.pause()
+    }
+    playbackAttemptId += 1
+    clearPlaybackHandoffTimers()
+    clearPlaybackErrorRetry()
+    playbackErrorRetryKey = null
+    clearSeekFeedback()
+    restoredTrackId.value = null
+    reportedPlayKey.value = null
+    nextPlayReportListenedMs = 0
+    listenedPlayback.reset(player.listenedPlaybackMs)
+    currentTime.value = player.playbackPosition
+    resetPlaybackProgressWatchdog(player.playbackPosition)
+    duration.value = 0
+    isRestoringPosition.value = player.playbackPosition > 0
+    if (previous) isRestoringPlayback.value = false
+
+    if (!playKey || !url || !element) {
+      releaseUnusedStandbyAudio()
+      return
+    }
+
+    audio.value = element
+    element.dataset.playKey = playKey
+    element.volume = player.volume
+    resumeAfterMetadata.value = player.isPlaying && isRestoringPosition.value
+    if (!buffered) {
+      element.preload = player.isPlaying ? 'auto' : 'metadata'
+      if (element.getAttribute('src') === url) element.load()
+      else element.src = url
+    } else {
+      if (element.currentTime > 0) element.currentTime = 0
+      syncAudioProgress(false)
+    }
+    releaseUnusedStandbyAudio()
+
+    if (!player.isPlaying) return
+    schedulePlaybackHandoff(playKey)
+    // Let the browser start as soon as it has enough data, without waiting for a full buffer.
+    if (!resumeAfterMetadata.value) {
+      const showError = !isRestoringPlayback.value
       isRestoringPlayback.value = false
-      if (playKey && player.isPlaying) {
-        void nextTick().then(() => schedulePlaybackHandoff(playKey))
+      void playAudio(showError)
+    } else if (element.readyState >= element.HAVE_METADATA) {
+      onLoadedMetadata()
+    }
+  }
+
+  function setAudioSlot(index: number, element: HTMLAudioElement | null) {
+    audioSlots[index] = element
+  }
+
+  function findStandbyAudio(url: string) {
+    return audioSlots.find(element => element && element !== audio.value
+      && !element.error && element.getAttribute('src') === url) ?? undefined
+  }
+
+  function findFreeAudioSlot() {
+    const inactive = audioSlots.filter(element => element && element !== audio.value)
+    return inactive.find(element => !isAdjacentAudio(element)) ?? inactive[0]
+  }
+
+  function isAdjacentAudio(element: HTMLAudioElement | null) {
+    const source = element?.getAttribute('src')
+    return !!source && (source === previousUrl.value || source === nextUrl.value)
+  }
+
+  function releaseUnusedStandbyAudio() {
+    for (const element of audioSlots) {
+      if (element && element !== audio.value && element.hasAttribute('src') && !isAdjacentAudio(element)) {
+        releasePlayerMediaSource(element)
       }
-    },
-  )
+    }
+  }
+
+  function refreshStandbyAudio() {
+    releaseUnusedStandbyAudio()
+    prepareUpcomingAudio()
+  }
+
+  function prepareUpcomingAudio() {
+    if (player.playbackState !== 'playing') return
+
+    const active = audio.value
+    if (!active || !Number.isFinite(active.duration)) return
+
+    const next = nextUrl.value
+    const nearEnd = active.duration - active.currentTime <= PRELOAD_AHEAD_SECONDS
+    if (next && nearEnd) {
+      preloadStandbyAudio(next)
+      const prepared = findStandbyAudio(next)
+      if (prepared && prepared.readyState < prepared.HAVE_FUTURE_DATA) return
+    }
+
+    if (previousUrl.value) preloadStandbyAudio(previousUrl.value)
+  }
+
+  function preloadStandbyAudio(url: string) {
+    // Keep failed standby sources parked until a real attempt or a queue change.
+    if (audioSlots.some(element => element && element !== audio.value && element.getAttribute('src') === url)) return
+    const standby = audioSlots.find(element => element && element !== audio.value && !isAdjacentAudio(element))
+    if (!standby) return
+
+    standby.preload = 'auto'
+    standby.src = url
+  }
 
   watch(
     () => player.isPlaying,
@@ -106,7 +203,7 @@ export function useAudioPlaybackController() {
 
       if (isPlaying) {
         if (currentPlayKey.value) schedulePlaybackHandoff(currentPlayKey.value)
-        if (resumeAfterMetadata.value) return
+        if (resumeAfterMetadata.value || !audio.value.paused) return
         if (reloadOnNextResume) {
           recoverStalledPlayback()
           return
@@ -195,6 +292,7 @@ export function useAudioPlaybackController() {
     observePlaybackProgress()
     observeListenedPlayback()
     maybeRecordCountedPlay()
+    prepareUpcomingAudio()
   }
 
   function updateDuration(event?: Event) {
@@ -357,6 +455,7 @@ export function useAudioPlaybackController() {
     lastPlaybackProgressAt = Date.now()
     listenedPlayback.resume(element?.currentTime ?? currentTime.value)
     maybeRecordCountedPlay()
+    prepareUpcomingAudio()
   }
 
   function onSeeking(event?: Event) {
@@ -680,15 +779,8 @@ export function useAudioPlaybackController() {
     schedulePlaybackHandoff(playKey)
   }
 
-  function releasePreviousMediaSource(nextPlayKey: string | null) {
-    const element = audio.value
-    if (!element || element.dataset.playKey === nextPlayKey) return
-
-    releasePlayerMediaSource(element)
-  }
-
   function releasePlayerMediaSource(element: HTMLAudioElement) {
-    element.dataset.playKey = ''
+    delete element.dataset.playKey
     releaseMediaSource(element)
   }
 
@@ -720,10 +812,13 @@ export function useAudioPlaybackController() {
     clearSeekFeedback()
     removeMediaSessionHandlers()
     clearMediaSession()
-    if (audio.value) releasePlayerMediaSource(audio.value)
+    for (const element of audioSlots) {
+      if (element?.hasAttribute('src')) releasePlayerMediaSource(element)
+    }
   })
 
   onMounted(() => {
+    if (currentPlayKey.value) switchAudioSource(currentPlayKey.value)
     window.addEventListener('beforeunload', persistCurrentPlaybackState)
     playbackProgressTimer = window.setInterval(checkPlaybackProgress, PLAYBACK_PROGRESS_CHECK_MS)
     removeMediaSessionHandlers = installMediaSessionHandlers({
@@ -736,7 +831,6 @@ export function useAudioPlaybackController() {
 
   return {
     audio,
-    currentPlayKey,
     currentTime,
     duration,
     onCanPlay,
@@ -748,8 +842,10 @@ export function useAudioPlaybackController() {
     onPlaying,
     onSeeked,
     onSeeking,
+    prepareUpcomingAudio,
     playbackStateText,
     seekTo,
+    setAudioSlot,
     showSeekLoading,
     togglePlayback,
     updateDuration,

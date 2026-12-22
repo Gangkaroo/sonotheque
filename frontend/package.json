@@ -16,6 +16,7 @@
     "test:e2e:packaged": "playwright test",
     "test:e2e:packaged:headed": "playwright test --headed",
     "test:e2e:upgrade": "playwright test --config=playwright.config.upgrade.ts",
+    "test:e2e:audio": "playwright test --config=playwright.config.audio.ts",
     "test:watch": "vitest"
   },
   "dependencies": {

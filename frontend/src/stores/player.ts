@@ -134,6 +134,16 @@ export const usePlayerStore = defineStore('player', () => {
   })
   const shufflesQueue = computed(() => shufflePlay.value && repeatTarget.value !== 'track')
   const repeatsQueue = computed(() => repeatPlay.value && repeatTarget.value !== 'track')
+  const skipsQueueForRandomTrack = computed(() => (
+    (playbackContext.value === 'track-list' || playbackContext.value === 'playlist')
+      && !shufflesQueue.value && continuousPlay.value && randomPlay.value
+  ))
+  const upcomingTrack = computed(() => {
+    if (currentIndex.value < 0 || skipsQueueForRandomTrack.value) return null
+
+    return queue.value[currentIndex.value + 1]
+      ?? (repeatsQueue.value && !shufflesQueue.value ? queue.value[0] ?? null : null)
+  })
   const hasNext = computed(() => currentIndex.value >= 0 && (
     currentIndex.value < queue.value.length - 1 || continuousPlay.value || repeatsQueue.value
   ))
@@ -352,8 +362,7 @@ export const usePlayerStore = defineStore('player', () => {
       return
     }
 
-    if ((playbackContext.value === 'track-list' || playbackContext.value === 'playlist')
-      && !shufflesQueue.value && continuousPlay.value && randomPlay.value) {
+    if (skipsQueueForRandomTrack.value) {
       await loadNextTrack(true)
       return
     }
@@ -631,6 +640,7 @@ export const usePlayerStore = defineStore('player', () => {
     queue,
     currentIndex,
     currentTrack,
+    upcomingTrack,
     isPlaying,
     playbackState,
     error,

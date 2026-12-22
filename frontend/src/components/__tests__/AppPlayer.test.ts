@@ -100,11 +100,14 @@ describe('AppPlayer playback reporting', () => {
       statistics: { playCount: 1 },
     }, 201))
     vi.stubGlobal('fetch', fetchMock)
+    const playback = Promise.withResolvers<void>()
+    vi.mocked(HTMLMediaElement.prototype.play).mockReturnValueOnce(playback.promise)
     const { wrapper } = await mountPlayer()
     const media = currentMedia(wrapper)
 
     setMediaState(media, 0, 120)
     await media.trigger('loadedmetadata')
+    playback.resolve()
     await flushPromises()
 
     setMediaState(media, 61, 120)
@@ -220,6 +223,58 @@ describe('AppPlayer playback reporting', () => {
     expect(player.repeatPlay).toBe(true)
     wrapper.unmount()
   })
+
+  it('prepares the next track without counting it, then plays the same element on advance', async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const { player, wrapper } = await mountPlayer()
+    const first = currentMedia(wrapper)
+    setMediaState(first, 108, 120)
+    await first.trigger('playing')
+
+    const standby = wrapper.get<HTMLAudioElement>('audio:not([data-play-key])[src]')
+    expect(standby.attributes('src')).toBe(tracks[1]!.streamUrl)
+    expect(standby.attributes('preload')).toBe('auto')
+    await standby.trigger('error')
+    expect(player.currentTrack?.id).toBe(1)
+    expect(player.error).toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+
+    await first.trigger('ended')
+    await flushPromises()
+    expect(currentMedia(wrapper).element).toBe(standby.element)
+    expect(currentMedia(wrapper).attributes('src')).toBe(tracks[1]!.streamUrl)
+    expect(first.attributes('data-play-key')).toBeUndefined()
+    expect(first.attributes('src')).toBe(tracks[0]!.streamUrl)
+    wrapper.unmount()
+  })
+
+  it('discards standby media if that entry is removed from the queue', async () => {
+    const { player, wrapper } = await mountPlayer()
+    const first = currentMedia(wrapper)
+    setMediaState(first, 108, 120)
+    await first.trigger('playing')
+
+    const standby = wrapper.get('audio:not([data-play-key])[src]')
+    expect(standby.attributes('src')).toBe(tracks[1]!.streamUrl)
+    player.removeQueuedTrack(1)
+    await flushPromises()
+    expect(standby.attributes('src')).toBeUndefined()
+    expect(currentMedia(wrapper).element).toBe(first.element)
+    wrapper.unmount()
+  })
+
+  it('requests play for an unbuffered manual switch before any readiness event', async () => {
+    const { player, wrapper } = await mountPlayer()
+    const play = vi.mocked(HTMLMediaElement.prototype.play)
+    play.mockClear()
+
+    player.playQueueIndex(1)
+    await flushPromises()
+    expect(currentMedia(wrapper).element.readyState).toBe(0)
+    expect(play.mock.contexts).toContain(currentMedia(wrapper).element)
+    wrapper.unmount()
+  })
 })
 
 async function mountPlayer(startPlayback = true) {
@@ -257,7 +312,7 @@ async function mountPlayer(startPlayback = true) {
 }
 
 function currentMedia(wrapper: VueWrapper) {
-  const media = wrapper.find('audio')
+  const media = wrapper.find('audio[data-play-key]')
   expect(media.exists()).toBe(true)
 
   return media
