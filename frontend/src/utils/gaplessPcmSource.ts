@@ -34,17 +34,6 @@ interface EncodedFrame {
   duration: number
 }
 
-interface FrameDecoder {
-  ready: Promise<void>
-  decodeFrames(frames: Uint8Array[]): Promise<{
-    channelData: Float32Array[]
-    samplesDecoded: number
-    sampleRate: number
-    errors: unknown[]
-  }>
-  free(): Promise<void>
-}
-
 export async function openGaplessPcmSource(
   url: string,
   position: number,
@@ -81,27 +70,34 @@ async function openCompressed(
   const parser = new Parser(codec, {
     enableFrameCRC32: false,
   })
-  const decoder: FrameDecoder = createDecoder()
+  const decoder = createDecoder()
+  // Both workers expose terminate(), but their package declarations omit it.
+  if (!('terminate' in decoder) || typeof decoder.terminate !== 'function') {
+    void decoder.free().catch(() => undefined)
+    throw new Error('Audio decoder worker does not support termination')
+  }
+  const terminate = decoder.terminate.bind(decoder)
+  const lifetime = new AbortController()
   let chunkFrames: Iterator<EncodedFrame> = parser.parseChunk(new Uint8Array(header.bytes))
   let byteOffset = header.bytes.byteLength
   let flushing = false
-  let closed = false
-  let exhausted = false
+  let inputExhausted = false
   let decodedFrames = 0
+  let finalFrame: number | undefined
 
   function close() {
-    if (closed) return
-    closed = true
-    void decoder.ready.then(() => decoder.free()).catch(() => undefined)
+    if (lifetime.signal.aborted) return
+    lifetime.abort()
+    terminate()
   }
 
   async function nextFrame(readSignal: AbortSignal): Promise<EncodedFrame | null> {
-    while (!closed) {
+    while (!inputExhausted) {
       readSignal.throwIfAborted()
       const frame = chunkFrames.next()
       if (!frame.done) return frame.value
       if (flushing) {
-        exhausted = true
+        inputExhausted = true
         return null
       }
 
@@ -119,7 +115,7 @@ async function openCompressed(
   }
 
   try {
-    await decoder.ready
+    await waitForDecoder(decoder.ready, signal)
     signal.throwIfAborted()
   } catch (error) {
     close()
@@ -129,36 +125,55 @@ async function openCompressed(
   return {
     startFrame: 0,
     durationHint,
-    get finalFrame() { return exhausted ? decodedFrames : undefined },
+    get finalFrame() { return finalFrame },
     close,
     async read(readSignal) {
-      while (!closed) {
-        // Bound by frame duration, not compressed byte count: silence can compress very well.
-        const batch: Uint8Array[] = []
-        let duration = 0
-        while (duration < DECODED_CHUNK_MS && batch.length < 256) {
-          const frame = await nextFrame(readSignal)
-          if (!frame) break
-          batch.push(frame.data)
-          duration += frame.duration
-        }
-        if (!batch.length || closed) return null
+      if (lifetime.signal.aborted || finalFrame !== undefined) return null
+      const signal = AbortSignal.any([readSignal, lifetime.signal])
+      try {
+        while (true) {
+          // Bound by frame duration, not compressed byte count: silence can compress very well.
+          const batch: Uint8Array[] = []
+          let duration = 0
+          while (duration < DECODED_CHUNK_MS && batch.length < 256) {
+            const frame = await nextFrame(signal)
+            if (!frame) break
+            batch.push(frame.data)
+            duration += frame.duration
+          }
+          signal.throwIfAborted()
+          if (!batch.length) {
+            finalFrame = decodedFrames
+            return null
+          }
 
-        const decoded = await decoder.decodeFrames(batch)
-        readSignal.throwIfAborted()
-        if (decoded.errors.length) throw new Error('Audio decoder could not read a frame')
-        if (!decoded.samplesDecoded) continue
-        decodedFrames += decoded.samplesDecoded
-        if (decoded.sampleRate < 8000 || decoded.sampleRate > 192_000
-          || !decoded.channelData.length || decoded.channelData.length > 2) throw new Error('Unsupported decoded audio format')
-        return {
-          rate: decoded.sampleRate,
-          channels: decoded.channelData,
+          const decoded = await waitForDecoder(decoder.decodeFrames(batch), signal)
+          signal.throwIfAborted()
+          if (decoded.errors.length) throw new Error('Audio decoder could not read a frame')
+          if (decoded.samplesDecoded && (decoded.sampleRate < 8000 || decoded.sampleRate > 192_000
+            || !decoded.channelData.length || decoded.channelData.length > 2)) throw new Error('Unsupported decoded audio format')
+
+          decodedFrames += decoded.samplesDecoded
+          // Input EOF alone isn't the boundary: the worker may still be decoding the tail.
+          if (inputExhausted) finalFrame = decodedFrames
+          if (decoded.samplesDecoded) return { rate: decoded.sampleRate, channels: decoded.channelData }
+          if (inputExhausted) return null
         }
+      } catch (error) {
+        close()
+        throw error
       }
-      return null
     },
   }
+}
+
+function waitForDecoder<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason)
+    if (signal.aborted) onAbort()
+    else signal.addEventListener('abort', onAbort, { once: true })
+    void operation.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
+  })
 }
 
 function openWave(url: string, header: DataView, position: number): GaplessPcmSource {

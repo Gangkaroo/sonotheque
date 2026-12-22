@@ -8,6 +8,8 @@
   It reads short byte ranges and falls back to regular playback for other formats.
 - Extend gapless playback to FLAC and MP3. Decode short batches ahead of playback,
   and use MP3 gapless metadata when present to trim encoder delay and padding.
+- Prevent premature gapless joins when the final batch is still decoding, and
+  terminate canceled decoder workers even when startup is stalled.
 
 ## 0.8.0 - 2026-12-21
 
