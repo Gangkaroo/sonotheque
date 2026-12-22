@@ -932,8 +932,8 @@ export default {
     randomPlayHint: 'Chooses random albums or tracks when Continuous play is on. It does not shuffle the queue.',
     shuffle: 'Shuffle',
     shuffleHint: 'Mixes the track order within an album or playlist without interrupting the current track. With Repeat on, each pass is shuffled again.',
-    gapless: 'Gapless playback (WAV)',
-    gaplessHint: 'Joins supported PCM WAV tracks in an album or playlist without a gap. Other files use regular playback.',
+    gapless: 'Gapless playback',
+    gaplessHint: 'Joins compatible WAV, FLAC, and MP3 tracks in an album or playlist without a gap. Other files use regular playback.',
     repeat: {
       album: 'Repeat album',
       playlist: 'Repeat playlist',

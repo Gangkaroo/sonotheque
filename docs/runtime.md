@@ -941,6 +941,16 @@ npm run test
 npm run build
 ```
 
+The optional audio browser tests use the same split tone for PCM WAV, FLAC,
+and MP3 and check the rendered transition in Chromium and Firefox. Install
+both Playwright browsers and put FFmpeg with `libmp3lame` on `PATH` or set
+`FFMPEG_BINARY` before running them from `frontend`:
+
+```powershell
+npx playwright install chromium firefox
+npm run test:e2e:audio
+```
+
 The backend test suite uses PostgreSQL database `sonotheque_test` on port
 `5433`. Create it once if it does not exist:
 

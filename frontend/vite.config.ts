@@ -19,6 +19,9 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
+  build: {
+    license: { fileName: 'third-party-licenses.md' },
+  },
   server: {
     host: '127.0.0.1',
     port: 5173,

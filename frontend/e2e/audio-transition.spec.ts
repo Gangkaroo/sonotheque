@@ -1,8 +1,12 @@
 /// <reference lib="dom" />
 
 import { expect, test, type Page } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
+import { mkdtempSync, readFileSync, rmSync, rmdirSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 
 const sampleRate = 48_000
 const trackSamples = Math.round(2.013 * sampleRate)
@@ -24,20 +28,27 @@ interface AudioMeasurement {
 interface AudioMeasurementWindow extends Window {
   readTransitionSamples?: () => Promise<AudioMeasurement>
   readClockSamples?: () => AudioMeasurement
+  decodedLead?: boolean
 }
 
-async function openPlayer(page: Page, currentIndex = 0, playbackQueue = queue, gaplessPlayback = false, frames = trackSamples) {
+interface EncodedFixture { mimeType: string; tracks: Buffer[] }
+
+async function openPlayer(
+  page: Page, currentIndex = 0, playbackQueue = queue, gaplessPlayback = false,
+  frames = trackSamples, encoded?: EncodedFixture,
+) {
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname
     const match = /\/tracks\/(\d+)\/stream$/.exec(path)
     if (match) {
-      const body = toneWav((Number(match[1]) - 1) * frames, frames)
+      const index = Number(match[1]) - 1
+      const body = encoded?.tracks[index] ?? toneWav(index * frames, frames)
       const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range ?? '')
       const start = range ? Number(range[1]) : 0
       const end = range?.[2] ? Math.min(Number(range[2]), body.length - 1) : body.length - 1
       await route.fulfill({
         status: range ? 206 : 200,
-        contentType: 'audio/wav',
+        contentType: encoded?.mimeType ?? 'audio/wav',
         headers: {
           'accept-ranges': 'bytes',
           ...(range ? { 'content-range': `bytes ${start}-${end}/${body.length}` } : {}),
@@ -63,7 +74,7 @@ async function openPlayer(page: Page, currentIndex = 0, playbackQueue = queue, g
       isPlaying: false,
       visualizerEnabled: false,
     }))
-  }, { queue: playbackQueue, currentIndex, gaplessPlayback })
+  }, { queue: playbackQueue.map(track => ({ ...track, durationMs: frames * 1000 / sampleRate })), currentIndex, gaplessPlayback })
   await page.goto('/')
   return page.locator('.player-footer')
 }
@@ -112,36 +123,7 @@ test('joins WAV tracks in the actual player using bounded ranges', async ({ page
     if (request.url().endsWith('/stream')) requestedRanges.push({ url: request.url(), range: request.headers().range })
   })
   const player = await openPlayer(page, 0, queue, true)
-  await page.evaluate(() => {
-    const createAnalyser = AudioContext.prototype.createAnalyser
-    AudioContext.prototype.createAnalyser = function (this: AudioContext) {
-      const analyser = createAnalyser.call(this)
-      const sampler = this.createScriptProcessor(1024, 1, 1)
-      let heardAudio = false
-      let quietSamples = 0
-      let longestQuiet = 0
-      let audioSamples = 0
-      sampler.onaudioprocess = event => {
-        for (const sample of event.inputBuffer.getChannelData(0)) {
-          if (Math.abs(sample) < 0.02) {
-            if (heardAudio) quietSamples++
-          } else {
-            heardAudio = true
-            audioSamples++
-            longestQuiet = Math.max(longestQuiet, quietSamples)
-            quietSamples = 0
-          }
-        }
-      }
-      analyser.connect(sampler).connect(this.destination)
-      const measurementWindow = window as AudioMeasurementWindow
-      measurementWindow.readClockSamples = () => ({
-        audibleMs: 1000 * audioSamples / this.sampleRate,
-        longestQuietMs: 1000 * longestQuiet / this.sampleRate,
-      })
-      return analyser
-    }
-  })
+  await page.evaluate(capturePlayerClock)
 
   await player.getByRole('button', { name: 'Play', exact: true }).click()
   await expect(player.getByRole('link', { name: 'Tone 2', exact: true })).toBeVisible()
@@ -160,6 +142,72 @@ test('joins WAV tracks in the actual player using bounded ranges', async ({ page
   }
   await testInfo.attach('player clock measurement', { body: JSON.stringify(result), contentType: 'application/json' })
   console.log(`${testInfo.project.name} player clock: ${result?.longestQuietMs.toFixed(3)} ms maximum quiet interval`)
+})
+
+for (const codec of ['flac', 'mp3'] as const) {
+  test(`joins ${codec.toUpperCase()} tracks with incremental decoding`, async ({ page }, testInfo) => {
+    const frames = Math.round(4.013 * sampleRate)
+    const fixture = encodeFixture(codec, frames)
+    expect(fixture.tracks[0]!.length).toBeGreaterThan(65536)
+    const firstRanges: string[] = []
+    page.on('request', request => {
+      const range = request.headers().range
+      if (request.url().endsWith('/1/stream') && range) firstRanges.push(range)
+    })
+    await page.addInitScript(() => {
+      const BrowserWorker = window.Worker
+      window.Worker = class extends BrowserWorker {
+        constructor(url: string | URL, options?: WorkerOptions) {
+          super(url, options)
+          this.addEventListener('message', event => {
+            if (event.data?.samplesDecoded > 0) (window as AudioMeasurementWindow).decodedLead = true
+          })
+        }
+      }
+    })
+    const player = await openPlayer(page, 0, queue, true, frames, fixture)
+    await page.evaluate(capturePlayerClock)
+    await page.waitForFunction(() => (window as AudioMeasurementWindow).decodedLead)
+
+    await player.getByRole('button', { name: 'Play', exact: true }).click()
+    await expect(player.getByRole('link', { name: 'Tone 2', exact: true })).toBeVisible({ timeout: 10_000 })
+    const measure = () => page.evaluate(() => (window as AudioMeasurementWindow).readClockSamples?.())
+    await expect.poll(async () => (await measure())?.audibleMs ?? 0).toBeGreaterThan(4200)
+    const result = await measure()
+    expect(result?.longestQuietMs).toBeLessThanOrEqual(codec === 'flac' ? 3_000 / sampleRate : 1)
+    await expect(page.locator('audio[data-play-key]')).toHaveCount(0)
+    expect(firstRanges).toContain('bytes=0-65535')
+    expect(firstRanges.some(range => /^bytes=65536-\d+$/.test(range))).toBe(true)
+    await testInfo.attach(`${codec} clock measurement`, { body: JSON.stringify(result), contentType: 'application/json' })
+    console.log(`${testInfo.project.name} ${codec.toUpperCase()} player clock: ${result?.longestQuietMs.toFixed(3)} ms maximum quiet interval`)
+  })
+}
+
+test('a slow compressed-audio probe does not hold a manual switch or prevent the next track from using the clock', async ({ page }) => {
+  const frames = Math.round(3.013 * sampleRate)
+  const player = await openPlayer(page, 1, queue, true, frames, encodeFixture('mp3', frames))
+  const probeStarted = Promise.withResolvers<void>()
+  const releaseProbe = Promise.withResolvers<void>()
+  await page.route('**/api/tracks/1/stream', async route => {
+    if (route.request().headers().range !== 'bytes=0-65535') {
+      await route.fallback()
+      return
+    }
+    probeStarted.resolve()
+    await releaseProbe.promise
+    await route.abort().catch(() => undefined)
+  })
+
+  try {
+    await player.getByRole('button', { name: 'Previous track' }).click()
+    await probeStarted.promise
+    const audio = page.locator('audio[data-play-key][src$="/1/stream"]')
+    await expect.poll(() => audio.evaluate(element => (element as HTMLAudioElement).currentTime)).toBeGreaterThan(0)
+    await expect(player.getByRole('link', { name: 'Tone 2', exact: true })).toBeVisible({ timeout: 10_000 })
+    await expect(page.locator('audio[data-play-key]')).toHaveCount(0)
+  } finally {
+    releaseProbe.resolve()
+  }
 })
 
 test('pauses, resumes, seeks and reuses the clock buffer for a manual next', async ({ page }) => {
@@ -352,6 +400,57 @@ function installTransitionMeasurement(options: { sampleRate: number; clockSource
     }
     await ended
     return maximumError
+  }
+}
+
+function capturePlayerClock() {
+  const createAnalyser = AudioContext.prototype.createAnalyser
+  AudioContext.prototype.createAnalyser = function (this: AudioContext) {
+    const analyser = createAnalyser.call(this)
+    const sampler = this.createScriptProcessor(1024, 1, 1)
+    let heardAudio = false
+    let quietSamples = 0
+    let longestQuiet = 0
+    let audioSamples = 0
+    sampler.onaudioprocess = event => {
+      for (const sample of event.inputBuffer.getChannelData(0)) {
+        if (Math.abs(sample) < 0.02) {
+          if (heardAudio) quietSamples++
+        } else {
+          heardAudio = true
+          audioSamples++
+          longestQuiet = Math.max(longestQuiet, quietSamples)
+          quietSamples = 0
+        }
+      }
+    }
+    analyser.connect(sampler).connect(this.destination)
+    const measurementWindow = window as AudioMeasurementWindow
+    measurementWindow.readClockSamples = () => ({
+      audibleMs: 1000 * audioSamples / this.sampleRate,
+      longestQuietMs: 1000 * longestQuiet / this.sampleRate,
+    })
+    return analyser
+  }
+}
+
+function encodeFixture(codec: 'flac' | 'mp3', frames: number): EncodedFixture {
+  const fixtureDirectory = mkdtempSync(path.join(tmpdir(), 'sonotheque-gapless-'))
+  const output = path.join(fixtureDirectory, `tone.${codec}`)
+  try {
+    const tracks = queue.map((_, index) => {
+      const encoder = codec === 'flac'
+        ? ['-c:a', 'flac', '-compression_level', '0']
+        : ['-c:a', 'libmp3lame', '-b:a', '192k', '-write_xing', '1']
+      execFileSync(process.env.FFMPEG_BINARY ?? 'ffmpeg', [
+        '-v', 'error', '-y', '-f', 'wav', '-i', 'pipe:0', ...encoder, output,
+      ], { input: toneWav(index * frames, frames), windowsHide: true })
+      return readFileSync(output)
+    })
+    return { mimeType: codec === 'flac' ? 'audio/flac' : 'audio/mpeg', tracks }
+  } finally {
+    rmSync(output, { force: true })
+    rmdirSync(fixtureDirectory)
   }
 }
 

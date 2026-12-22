@@ -67,6 +67,10 @@ The Info panel in this screenshot uses sample enrichment text.
   listening history, and playback statistics.
 - Import, export, and optionally synchronize M3U/M3U8 playlist files.
 - Preserve filtered album or track scopes for sequential and random playback.
+- Optionally play compatible WAV, FLAC, and MP3 tracks gaplessly within albums
+  and playlists. Adjacent tracks must have the same sample rate; MP3 needs
+  valid gapless metadata to remove encoder delay and padding. Regular streaming
+  remains available for unsupported files, slow starts, and compressed seeks.
 
 ### Optional local intelligence
 
@@ -100,6 +104,8 @@ default, and never download models or analyze music implicitly.
 - Vuetify and Material Design Icons
 - Tiptap for rich-text album notes
 - Vite, Vitest, ESLint, and Playwright
+- Local FLAC and MP3 decoding with `wasm-audio-decoders`. The frontend build emits
+  `third-party-licenses.md` with bundled dependency notices.
 
 ### Runtime and packaging
 
