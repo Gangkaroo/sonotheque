@@ -1,6 +1,6 @@
 # Sonotheque - Implementation Plan
 
-Last reviewed: 2026-11-10.
+Last reviewed: 2026-12-22.
 
 ## Goal
 
@@ -21,7 +21,7 @@ Build a local-first web application that scans configurable music folders, store
 
 - Vue 3 with TypeScript
 - Vite
-- Pinia
+- Pinia 4
 - Vue Router
 - Vue I18n
 - Vuetify 4
@@ -29,6 +29,7 @@ Build a local-first web application that scans configurable music folders, store
 ### Development and Runtime
 
 - Monorepo containing backend, frontend, infrastructure, and documentation
+- Node.js 24 LTS for frontend development and packaged builds
 - PostgreSQL in Docker for local development
 - Native PHP and Docker PostgreSQL for the current Windows development runtime
 - Portable Docker Compose packages for Windows and Linux/macOS, with nginx,
@@ -78,6 +79,10 @@ The implemented release baseline and active roadmap include:
 - Continuous album and track playback with optional random next-item selection;
   random playback started from filtered album or track lists keeps a frozen
   root/search/genre/year/ownership/sort scope for subsequent choices
+- Repeat for tracks, albums, and playlists; independent album/playlist Shuffle
+  that reshuffles between repeat passes
+- Adjacent-track buffering and optional shared-clock gapless playback for
+  compatible WAV, FLAC, and MP3 tracks in albums and playlists (unreleased)
 - Visible current playback queue with album and track queue actions
 - Favorite tracks and favorite albums with browse sections
 - Favorites use the main catalog's default ordering and search behavior, with
@@ -317,8 +322,9 @@ add an owner without changing the scanned catalog.
 - Purchase and edition-specific information belongs to `owned_album_copies` so
   an album can represent digital ownership, several physical editions, or more
   than one copy without duplicating scanned catalog metadata.
-- Keep purchase source as free text initially; do not create duplicate scanned
-  album or artist values for personal information.
+- Store purchase sources as reusable `purchase_stores` linked to owned copies.
+  Autocomplete suggests existing stores and accepts new names; normalization
+  merges case and surrounding whitespace variants without changing scanned tags.
 - Preserve personal information when a scan updates an album. Apply the same
   orphan/relinking policy used for favorites if an album temporarily disappears
   or is rediscovered.
@@ -618,6 +624,10 @@ optimizations rather than current behavior.
 
 ### Current Status
 
+Latest published release: [`v0.8.0`](https://github.com/Gangkaroo/sonotheque/releases/tag/v0.8.0).
+Development adds buffering, gapless playback, and decoder lifecycle fixes that
+are not part of that release.
+
 Completed:
 
 - Laravel/API Platform backend and PostgreSQL development environment
@@ -758,6 +768,10 @@ Completed:
 - Isolated packaged Playwright coverage for setup, scanning, folder navigation,
   large folder confirmation, subtree scan cancellation, range streaming,
   seeking, queue progression, track switching, and playback restoration
+- Dedicated Chromium and Firefox audio tests measure split-tone WAV, FLAC, and
+  MP3 transitions and exercise fast manual fallback. Decoder regression tests
+  verify that the final decoded batch determines the join and that cancellation
+  terminates workers even if they never become ready.
 - Empty-install first-run coverage that configures a library root and ordered
   cover paths, persists optional metadata settings across refresh, leaves
   online providers disabled, scans the mounted fixture, and completes setup
@@ -822,11 +836,6 @@ Open roadmap work:
   Audio Intelligence provisioning, native picker fallbacks, Ubuntu smoke
   checks, and an explicit support matrix are implemented. Practical macOS
   Docker Desktop and broader ARM64 validation remain release-hardening work.
-- Release publication uses `0.5.2`, including the unpublished `0.4.0`
-  checkpoint and subsequent improvements. Do not create a retroactive `0.4.0`
-  tag for newer development. The unpublished `0.5.0` and `0.5.1` candidates
-  retain immutable tags; `0.5.2` corrects playback test selectors and archive
-  auditing, and excludes private runtime data from Docker build contexts.
 - Opt-in MP3 extra-data cleanup with a byte-range preview, mandatory backup,
   conflict checks, and unchanged-audio verification. Scans already recognize
   secondary tags non-destructively; removal is a separate planned action.
@@ -854,12 +863,10 @@ The implementation order changed from the original phase list. The scanner
 and artwork pipeline were completed before the catalog frontend, and
 playlists/favorites were brought forward because they build naturally on the
 playback queue. Local operation, physically verified LAN access, packaged
-first-run, and folder and playback workflows are repeatable. The initial
-Windows release and later tagged `v0.3.0` are available. Cross-platform
+first-run, and folder and playback workflows are repeatable. Cross-platform
 command and release foundations are complete, while practical macOS/ARM64
-validation remain release hardening. Version `0.5.2` includes the previously
-unpublished package improvements. The browsable
-metadata-backup audit remains intentionally deferred.
+validation remains release-hardening work. The browsable metadata-backup audit
+remains intentionally deferred.
 
 ### 1. Project Foundation
 
@@ -1109,6 +1116,18 @@ into a general-purpose file manager.
 - Add "queue album" and "queue track" actions beside "play now" actions. (Complete)
 - Add random album and random track actions. (Complete)
 - Add continuous play and random continuation settings. (Complete)
+- Add Repeat and independent album/playlist Shuffle. Keep the current track
+  stable when toggling Shuffle, preserve manual queue moves, and reshuffle
+  between repeat passes. (Released in `v0.8.0`)
+- Buffer adjacent tracks without waiting for the whole file before starting a
+  manual switch. (Complete on `development`, unreleased)
+- Add an opt-in shared audio clock with bounded decoding for compatible PCM WAV,
+  FLAC, and MP3 album/playlist sequences. Adjacent tracks must have the same
+  sample rate, and MP3 padding can only be removed when supported metadata is
+  present. Unsupported sources, cold compressed seeks, and slow starts use the
+  regular streaming path. Split-tone tests measured no added silence in Firefox
+  or Chromium; these results cover the tested fixtures, not every file or device.
+  (Complete on `development`, unreleased)
 - Continue by album when album playback reaches the end, and switch visible album detail pages accordingly. (Complete)
 - Continue by track when track-list playback reaches the end. (Complete)
 - Make player metadata navigable: track title opens track detail, album opens
@@ -1764,11 +1783,11 @@ CPU/CUDA and architecture support policy are now in place. Optional analysis
 stays disabled when the host cannot build or run its native analyzer;
 Sonotheque never silently uses emulation or a different accelerator.
 
-Release `0.5.2` includes the previously unpublished `0.4.0` work and subsequent
-development. Do not retroactively tag that newer work as `0.4.0`. The `0.5.2`
-checkpoint is validated on `development`, merged into `master`, and tagged only
-after that exact commit is on remote `master`; the tag-driven workflow validates
-and publishes the portable packages.
+`v0.8.0` is the published Shuffle release. For the next release, validate the
+exact commit on `development`, merge it into `master`, and push `master` before
+creating the version tag. The tag-driven workflow validates and publishes the
+portable packages using the dated `CHANGELOG.md` entry. Leave old and unpublished
+tags unchanged; never create a retroactive tag for newer development.
 
 The filesystem-monitoring milestone is complete: watcher events now create
 durable multi-path delta runs, missing files retain their catalog and playlist
