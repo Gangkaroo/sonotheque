@@ -5,7 +5,6 @@ interface AudioGraph {
   analyser: AnalyserNode
   bands: FrequencyBand[]
   data: Uint8Array<ArrayBuffer>
-  source: MediaElementAudioSourceNode
 }
 
 interface FrequencyBand {
@@ -19,6 +18,7 @@ const MAX_FREQUENCY = 18000
 
 const props = withDefaults(defineProps<{
   audioElement: HTMLAudioElement | null
+  clockAnalyser?: AnalyserNode | null
   active: boolean
   enabled: boolean
 }>(), {
@@ -36,7 +36,7 @@ const audioGraphs = new WeakMap<HTMLAudioElement, AudioGraph>()
 let sharedAudioContext: AudioContext | null = null
 
 watch(
-  () => [props.audioElement, props.enabled, props.active] as const,
+  () => [props.audioElement, props.clockAnalyser, props.enabled, props.active] as const,
   () => {
     if (!props.enabled) {
       stopDrawing()
@@ -65,13 +65,17 @@ onBeforeUnmount(() => {
 
 async function prepareVisualizer() {
   await nextTick()
-  if (!props.audioElement || !props.enabled || !canvas.value) return
+  if ((!props.audioElement && !props.clockAnalyser) || !props.enabled || !canvas.value) {
+    stopDrawing()
+    drawIdleFrame()
+    return
+  }
 
   try {
-    graph = graphFor(props.audioElement)
+    graph = props.clockAnalyser ? graphForAnalyser(props.clockAnalyser) : graphFor(props.audioElement!)
     resizeCanvas()
     if (props.active) {
-      await resumeAudioContext()
+      if (!props.clockAnalyser) await resumeAudioContext()
       startDrawing()
     } else {
       stopDrawing()
@@ -95,15 +99,18 @@ function graphFor(element: HTMLAudioElement): AudioGraph {
   source.connect(analyser)
   analyser.connect(context.destination)
 
-  const created = {
-    analyser,
-    bands: frequencyBands(analyser.frequencyBinCount, context.sampleRate),
-    data: new Uint8Array(analyser.frequencyBinCount),
-    source,
-  }
+  const created = graphForAnalyser(analyser)
   audioGraphs.set(element, created)
 
   return created
+}
+
+function graphForAnalyser(analyser: AnalyserNode): AudioGraph {
+  return {
+    analyser,
+    bands: frequencyBands(analyser.frequencyBinCount, analyser.context.sampleRate),
+    data: new Uint8Array(analyser.frequencyBinCount),
+  }
 }
 
 function audioContext(): AudioContext {

@@ -932,6 +932,8 @@ export default {
     randomPlayHint: 'Wählt bei aktiver Endloswiedergabe zufällig Alben oder Titel aus. Die Warteschlange wird nicht gemischt.',
     shuffle: 'Titel mischen',
     shuffleHint: 'Mischt die Titel eines Albums oder einer Playlist, ohne den aktuellen Titel zu unterbrechen. Bei aktiver Wiederholung wird für jeden Durchlauf neu gemischt.',
+    gapless: 'Lückenlose Wiedergabe (WAV)',
+    gaplessHint: 'Verbindet unterstützte PCM-WAV-Titel in Alben und Playlists ohne Pause. Andere Dateien werden wie gewohnt abgespielt.',
     repeat: {
       album: 'Album wiederholen',
       playlist: 'Playlist wiederholen',

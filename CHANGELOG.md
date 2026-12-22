@@ -4,6 +4,8 @@
 
 - Buffer the next queued track before it starts and retain the previous track for
   quicker navigation. Start manual track switches as soon as the browser can play them.
+- Add optional gapless playback for supported PCM WAV tracks in albums and playlists.
+  It reads short byte ranges and falls back to regular playback for other formats.
 
 ## 0.8.0 - 2026-12-21
 

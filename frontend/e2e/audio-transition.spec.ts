@@ -15,12 +15,23 @@ const queue = [1, 2, 3].map(id => ({
   playStatistics: { playCount: 0 },
 }))
 
-async function openPlayer(page: Page, currentIndex = 0, playbackQueue = queue) {
+interface AudioMeasurement {
+  audibleMs: number
+  longestQuietMs: number
+  maximumBoundarySampleError?: number
+}
+
+interface AudioMeasurementWindow extends Window {
+  readTransitionSamples?: () => Promise<AudioMeasurement>
+  readClockSamples?: () => AudioMeasurement
+}
+
+async function openPlayer(page: Page, currentIndex = 0, playbackQueue = queue, gaplessPlayback = false, frames = trackSamples) {
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname
     const match = /\/tracks\/(\d+)\/stream$/.exec(path)
     if (match) {
-      const body = toneWav((Number(match[1]) - 1) * trackSamples, trackSamples)
+      const body = toneWav((Number(match[1]) - 1) * frames, frames)
       const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range ?? '')
       const start = range ? Number(range[1]) : 0
       const end = range?.[2] ? Math.min(Number(range[2]), body.length - 1) : body.length - 1
@@ -43,57 +54,23 @@ async function openPlayer(page: Page, currentIndex = 0, playbackQueue = queue) {
     }
     await route.fulfill({ json: mockData[path] ?? {} })
   })
-  await page.addInitScript(({ queue, currentIndex }) => {
+  await page.addInitScript(({ queue, currentIndex, gaplessPlayback }) => {
     localStorage.setItem('sonotheque.player', JSON.stringify({
       queue,
       currentIndex,
       playbackContext: 'album',
+      gaplessPlayback,
       isPlaying: false,
       visualizerEnabled: false,
     }))
-  }, { queue: playbackQueue, currentIndex })
+  }, { queue: playbackQueue, currentIndex, gaplessPlayback })
   await page.goto('/')
   return page.locator('.player-footer')
 }
 
 test('prebuffers the second half of a continuous tone and measures the handoff', async ({ page }, testInfo) => {
   const player = await openPlayer(page)
-  await page.evaluate(() => {
-    const context = new AudioContext()
-    // Sample both real media sources on a shared output clock, without playing the tone on the host.
-    const sampler = context.createScriptProcessor(1024, 1, 1)
-    const blocks: Float32Array[] = []
-    sampler.onaudioprocess = event => blocks.push(new Float32Array(event.inputBuffer.getChannelData(0)))
-    for (const element of document.querySelectorAll('audio')) {
-      context.createMediaElementSource(element).connect(sampler)
-    }
-    sampler.connect(context.destination)
-    document.addEventListener('click', () => void context.resume(), { once: true, capture: true })
-
-    Object.assign(window, { readTransitionSamples: async () => {
-      await context.close()
-      let heardAudio = false
-      let quietSamples = 0
-      let longestGap = 0
-      let audioSamples = 0
-      for (const block of blocks) {
-        for (const sample of block) {
-          if (Math.abs(sample) < 0.02) {
-            if (heardAudio) quietSamples++
-          } else {
-            heardAudio = true
-            audioSamples++
-            longestGap = Math.max(longestGap, quietSamples)
-            quietSamples = 0
-          }
-        }
-      }
-      return {
-        audibleMs: 1000 * audioSamples / context.sampleRate,
-        longestGapMs: 1000 * longestGap / context.sampleRate,
-      }
-    } })
-  })
+  await page.evaluate(installTransitionMeasurement, { sampleRate })
 
   await player.getByRole('button', { name: 'Play', exact: true }).click()
   const standby = page.locator('audio[src$="/2/stream"]:not([data-play-key])')
@@ -103,13 +80,123 @@ test('prebuffers the second half of a continuous tone and measures the handoff',
   const next = page.locator('audio[data-play-key][src$="/2/stream"]')
   await expect.poll(() => next.evaluate(audio => (audio as HTMLAudioElement).currentTime)).toBeGreaterThan(0.5)
   expect(await next.evaluate((audio, previouslyBuffered) => audio === previouslyBuffered, prepared)).toBe(true)
-  const measurement = await page.evaluate(() => (
-    window as Window & { readTransitionSamples?: () => Promise<{ audibleMs: number; longestGapMs: number }> }
-  ).readTransitionSamples!())
+  const measurement = await page.evaluate(() => (window as AudioMeasurementWindow).readTransitionSamples!())
   expect(measurement.audibleMs).toBeGreaterThan(2200)
-  expect(measurement.longestGapMs).toBeLessThan(500)
+  expect(measurement.longestQuietMs).toBeLessThan(500)
   await testInfo.attach('transition measurement', { body: JSON.stringify(measurement), contentType: 'application/json' })
-  console.log(`${testInfo.project.name} longest silence across the split: ${measurement.longestGapMs.toFixed(1)} ms`)
+  console.log(`${testInfo.project.name} buffered media: ${measurement.longestQuietMs.toFixed(3)} ms maximum quiet interval`)
+})
+
+test('joins the same continuous tone on a shared audio clock with no inserted samples', async ({ page }, testInfo) => {
+  await openPlayer(page)
+  await page.evaluate(installTransitionMeasurement, {
+    sampleRate,
+    clockSources: queue.slice(0, 2).map(track => track.streamUrl),
+  })
+  const start = page.getByRole('button', { name: 'Play on shared audio clock', exact: true })
+  await start.click()
+  await expect(start).toHaveAttribute('data-measurement', 'finished', { timeout: 12_000 })
+  const measurement = await page.evaluate(() => (window as AudioMeasurementWindow).readTransitionSamples!())
+
+  expect(measurement.audibleMs).toBeGreaterThan(3650)
+  // The unbroken 440 Hz tone itself crosses below the quiet threshold for up to two samples.
+  expect(measurement.longestQuietMs).toBeLessThanOrEqual(3_000 / sampleRate)
+  expect(measurement.maximumBoundarySampleError).toBeLessThan(1 / 32_768)
+  await testInfo.attach('shared clock measurement', { body: JSON.stringify(measurement), contentType: 'application/json' })
+  console.log(`${testInfo.project.name} shared clock: ${measurement.longestQuietMs.toFixed(3)} ms maximum quiet interval; boundary sample error ${measurement.maximumBoundarySampleError}`)
+})
+
+test('joins WAV tracks in the actual player using bounded ranges', async ({ page }, testInfo) => {
+  const requestedRanges: Array<{ url: string; range: string | undefined }> = []
+  page.on('request', request => {
+    if (request.url().endsWith('/stream')) requestedRanges.push({ url: request.url(), range: request.headers().range })
+  })
+  const player = await openPlayer(page, 0, queue, true)
+  await page.evaluate(() => {
+    const createAnalyser = AudioContext.prototype.createAnalyser
+    AudioContext.prototype.createAnalyser = function (this: AudioContext) {
+      const analyser = createAnalyser.call(this)
+      const sampler = this.createScriptProcessor(1024, 1, 1)
+      let heardAudio = false
+      let quietSamples = 0
+      let longestQuiet = 0
+      let audioSamples = 0
+      sampler.onaudioprocess = event => {
+        for (const sample of event.inputBuffer.getChannelData(0)) {
+          if (Math.abs(sample) < 0.02) {
+            if (heardAudio) quietSamples++
+          } else {
+            heardAudio = true
+            audioSamples++
+            longestQuiet = Math.max(longestQuiet, quietSamples)
+            quietSamples = 0
+          }
+        }
+      }
+      analyser.connect(sampler).connect(this.destination)
+      const measurementWindow = window as AudioMeasurementWindow
+      measurementWindow.readClockSamples = () => ({
+        audibleMs: 1000 * audioSamples / this.sampleRate,
+        longestQuietMs: 1000 * longestQuiet / this.sampleRate,
+      })
+      return analyser
+    }
+  })
+
+  await player.getByRole('button', { name: 'Play', exact: true }).click()
+  await expect(player.getByRole('link', { name: 'Tone 2', exact: true })).toBeVisible()
+  const measure = () => page.evaluate(() => (window as AudioMeasurementWindow).readClockSamples?.())
+  await expect.poll(async () => (await measure())?.audibleMs ?? 0).toBeGreaterThan(2250)
+  const result = await measure()
+  expect(result?.longestQuietMs).toBeLessThanOrEqual(3_000 / sampleRate)
+  await expect(page.locator('audio[data-play-key]')).toHaveCount(0)
+  // The initial paused native element may request metadata; all clock range reads are bounded.
+  const clockRanges = requestedRanges.filter(({ range }) => /^bytes=\d+-\d+$/.test(range ?? ''))
+  expect(clockRanges.filter(({ url }) => url.endsWith('/1/stream')).length).toBeGreaterThanOrEqual(4)
+  expect(clockRanges.filter(({ url }) => url.endsWith('/2/stream')).length).toBeGreaterThanOrEqual(2)
+  for (const { range } of clockRanges) {
+    const [start, end] = range!.slice(6).split('-').map(Number)
+    expect(end! - start! + 1).toBeLessThanOrEqual(sampleRate * 2)
+  }
+  await testInfo.attach('player clock measurement', { body: JSON.stringify(result), contentType: 'application/json' })
+  console.log(`${testInfo.project.name} player clock: ${result?.longestQuietMs.toFixed(3)} ms maximum quiet interval`)
+})
+
+test('pauses, resumes, seeks and reuses the clock buffer for a manual next', async ({ page }) => {
+  const player = await openPlayer(page, 0, queue, true, sampleRate * 8)
+  const slider = player.getByRole('slider', { name: 'Seek in track' })
+  const atSeconds = async () => Number(await slider.getAttribute('aria-valuenow'))
+  const nextLead = page.waitForResponse(response => response.url().endsWith('/2/stream')
+    && response.request().headers().range === 'bytes=44-96043')
+  const nextHeaders: string[] = []
+  page.on('request', request => {
+    if (request.url().endsWith('/2/stream') && request.headers().range === 'bytes=0-65535') {
+      nextHeaders.push(request.url())
+    }
+  })
+
+  await player.getByRole('button', { name: 'Play', exact: true }).click()
+  await expect.poll(atSeconds).toBeGreaterThan(0)
+  await player.getByRole('button', { name: 'Pause', exact: true }).click()
+  await expect(player.getByRole('button', { name: 'Play', exact: true })).toBeVisible()
+  const pausedAt = await atSeconds()
+  await page.waitForTimeout(300)
+  expect(await atSeconds()).toBe(pausedAt)
+  await player.getByRole('button', { name: 'Play', exact: true }).click()
+  await expect.poll(atSeconds).toBeGreaterThan(pausedAt)
+
+  const progressTrack = player.locator('.v-slider-track')
+  const bounds = await progressTrack.boundingBox()
+  if (!bounds) throw new Error('No seek slider track')
+  await progressTrack.click({ position: { x: bounds.width * 0.7, y: bounds.height / 2 } })
+  await expect.poll(atSeconds).toBeGreaterThanOrEqual(5)
+  await (await nextLead).finished()
+
+  await player.getByRole('button', { name: 'Next track' }).click()
+  await expect(player.getByRole('link', { name: 'Tone 2', exact: true })).toBeVisible()
+  await expect.poll(atSeconds).toBeGreaterThan(0)
+  await expect(page.locator('audio[data-play-key]')).toHaveCount(0)
+  expect(nextHeaders).toHaveLength(1)
 })
 
 test('reuses the next and previous media elements for manual navigation', async ({ page }) => {
@@ -135,7 +222,9 @@ test('starts a cold manual switch before the complete audio response arrives', a
   const tone = toneWav(0, sampleRate * 20)
   const sendTail = Promise.withResolvers<void>()
   const server = createServer((_request, response) => {
-    response.writeHead(200, { 'content-type': 'audio/wav', 'content-length': tone.length })
+    response.writeHead(200, {
+      'access-control-allow-origin': '*', 'content-type': 'audio/wav', 'content-length': tone.length,
+    })
     response.write(tone.subarray(0, 44 + sampleRate * 2 * 5))
     void sendTail.promise.then(() => {
       if (!response.destroyed) response.end(tone.subarray(44 + sampleRate * 2 * 5))
@@ -148,7 +237,7 @@ test('starts a cold manual switch before the complete audio response arrives', a
     if (!address || typeof address === 'string') throw new Error('No audio fixture port')
     const player = await openPlayer(page, 1, queue.map(track => track.id === 1
       ? { ...track, streamUrl: `http://127.0.0.1:${address.port}/slow.wav` }
-      : track))
+      : track), true)
     await expect(page.locator('audio[src$="/slow.wav"]')).toHaveCount(0)
 
     await player.getByRole('button', { name: 'Previous track' }).click()
@@ -161,6 +250,110 @@ test('starts a cold manual switch before the complete audio response arrives', a
     server.closeAllConnections()
   }
 })
+
+function installTransitionMeasurement(options: { sampleRate: number; clockSources?: string[] }) {
+  const context = new AudioContext({ sampleRate: options.sampleRate })
+  // Capture the rendered signal without sending the test tone to the host speakers.
+  const sampler = context.createScriptProcessor(1024, 1, 1)
+  const blocks: Float32Array[] = []
+  sampler.onaudioprocess = event => blocks.push(new Float32Array(event.inputBuffer.getChannelData(0)))
+  sampler.connect(context.destination)
+
+  let completion: Promise<number | undefined> = Promise.resolve(undefined)
+  if (options.clockSources) {
+    const sources = options.clockSources
+    const button = document.createElement('button')
+    button.textContent = 'Play on shared audio clock'
+    Object.assign(button.style, { position: 'fixed', top: '8px', left: '8px', zIndex: '10000' })
+    document.body.prepend(button)
+    button.addEventListener('click', () => {
+      button.dataset.measurement = 'running'
+      completion = runClockExperiment(sources)
+      void completion.then(
+        () => { button.dataset.measurement = 'finished' },
+        (error: unknown) => { button.dataset.measurement = String(error) },
+      )
+    }, { once: true })
+  } else {
+    for (const element of document.querySelectorAll('audio')) {
+      context.createMediaElementSource(element).connect(sampler)
+    }
+    document.addEventListener('click', () => void context.resume(), { once: true, capture: true })
+  }
+
+  const measurementWindow = window as AudioMeasurementWindow
+  measurementWindow.readTransitionSamples = async () => {
+    const maximumBoundarySampleError = await completion
+    await context.close()
+    let heardAudio = false
+    let quietSamples = 0
+    let longestQuiet = 0
+    let audioSamples = 0
+    for (const block of blocks) {
+      for (const sample of block) {
+        if (Math.abs(sample) < 0.02) {
+          if (heardAudio) quietSamples++
+        } else {
+          heardAudio = true
+          audioSamples++
+          longestQuiet = Math.max(longestQuiet, quietSamples)
+          quietSamples = 0
+        }
+      }
+    }
+    return {
+      audibleMs: 1000 * audioSamples / context.sampleRate,
+      longestQuietMs: 1000 * longestQuiet / context.sampleRate,
+      maximumBoundarySampleError,
+    }
+  }
+
+  function schedule(
+    clock: BaseAudioContext,
+    output: AudioNode,
+    decoded: AudioBuffer[],
+    startFrame: number,
+  ) {
+    // Queue every start against the same sample clock, not a JS timer or an ended event.
+    return decoded.map(buffer => {
+      const source = clock.createBufferSource()
+      source.buffer = buffer
+      source.connect(output)
+      source.start(startFrame / clock.sampleRate)
+      startFrame += buffer.length
+      return source
+    })
+  }
+
+  async function runClockExperiment(sources: string[]) {
+    await context.resume()
+    const decoded = await Promise.all(sources.map(async url => {
+      const response = await fetch(url)
+      if (!response.ok) throw new Error(`Could not load audio fixture: ${response.status}`)
+      return context.decodeAudioData(await response.arrayBuffer())
+    }))
+
+    const startFrame = Math.ceil((context.currentTime + 0.1) * context.sampleRate)
+    const scheduled = schedule(context, sampler, decoded, startFrame)
+    const ended = new Promise<void>(resolve => scheduled.at(-1)!.onended = () => resolve())
+
+    // Verify the exact PCM samples on both sides of the split independently of capture timing.
+    const first = decoded[0]!
+    const second = decoded[1]!
+    const offline = new OfflineAudioContext(1, first.length + second.length, context.sampleRate)
+    schedule(offline, offline.destination, decoded, 0)
+    const recorded = (await offline.startRendering()).getChannelData(0)
+    let maximumError = 0
+    for (let offset = -256; offset < 256; offset++) {
+      const original = offset < 0
+        ? first.getChannelData(0)[first.length + offset]!
+        : second.getChannelData(0)[offset]!
+      maximumError = Math.max(maximumError, Math.abs(recorded[first.length + offset]! - original))
+    }
+    await ended
+    return maximumError
+  }
+}
 
 function toneWav(offset: number, samples: number) {
   const bytes = Buffer.alloc(44 + samples * 2)

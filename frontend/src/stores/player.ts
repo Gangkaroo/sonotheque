@@ -78,6 +78,7 @@ interface PersistedPlayerState {
   randomPlay?: boolean
   repeatPlay?: boolean
   shufflePlay?: boolean
+  gaplessPlayback?: boolean
   queueOrder?: number[] | null
   visualizerEnabled?: boolean
   playbackContext?: PlaybackContext
@@ -108,6 +109,7 @@ export const usePlayerStore = defineStore('player', () => {
   const continuousPlay = ref(!repeatPlay.value && (persistedState.continuousPlay ?? false))
   const randomPlay = ref(!repeatPlay.value && (persistedState.randomPlay ?? false))
   const shufflePlay = ref(persistedState.shufflePlay === true)
+  const gaplessPlayback = ref(persistedState.gaplessPlayback === true)
   const queueOrder = ref(persistedState.queueOrder ?? null)
   const visualizerEnabled = ref(persistedState.visualizerEnabled ?? true)
   const playbackContext = ref<PlaybackContext>(persistedState.playbackContext ?? null)
@@ -522,9 +524,9 @@ export const usePlayerStore = defineStore('player', () => {
     visualizerEnabled.value = value
   }
 
-  function setPlaybackPosition(value: number) {
+  function setPlaybackPosition(value: number, force = false) {
     const nextPosition = normalizePlaybackPosition(value)
-    if (Math.abs(nextPosition - playbackPosition.value) < 0.5) return
+    if (!force && Math.abs(nextPosition - playbackPosition.value) < 0.5) return
 
     playbackPosition.value = nextPosition
   }
@@ -614,6 +616,7 @@ export const usePlayerStore = defineStore('player', () => {
       randomPlay: randomPlay.value,
       repeatPlay: repeatPlay.value,
       shufflePlay: shufflePlay.value,
+      gaplessPlayback: gaplessPlayback.value,
       queueOrder: queueOrder.value,
       visualizerEnabled: visualizerEnabled.value,
       playbackContext: playbackContext.value,
@@ -649,6 +652,7 @@ export const usePlayerStore = defineStore('player', () => {
     randomPlay,
     repeatPlay,
     shufflePlay,
+    gaplessPlayback,
     repeatTarget,
     visualizerEnabled,
     playbackContext,
@@ -757,6 +761,7 @@ function readPersistedState(): RestoredPlayerState {
       randomPlay: playerState.randomPlay,
       repeatPlay: playerState.repeatPlay,
       shufflePlay: playerState.shufflePlay,
+      gaplessPlayback: playerState.gaplessPlayback,
       queueOrder: playerState.shufflePlay === true
         && Array.isArray(playerState.queueOrder)
         && playerState.queueOrder.length === playerState.queue?.length
@@ -804,6 +809,7 @@ function persistPlayerState(state: PersistedPlayerState) {
       randomPlay: state.randomPlay ?? false,
       repeatPlay: state.repeatPlay ?? false,
       shufflePlay: state.shufflePlay ?? false,
+      gaplessPlayback: state.gaplessPlayback ?? false,
       queueOrder: state.queueOrder ?? null,
       visualizerEnabled: state.visualizerEnabled ?? true,
       playbackContext: state.playbackContext ?? null,

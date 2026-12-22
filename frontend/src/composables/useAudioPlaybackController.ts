@@ -18,6 +18,7 @@ import {
   updateMediaSessionPosition,
 } from '@/utils/mediaSession'
 import { PlaybackListenAccumulator } from '@/utils/playbackListenAccumulator'
+import { WaveAudioClock } from '@/utils/waveAudioClock'
 
 const MINIMUM_COUNTED_TRACK_SECONDS = 30
 const MAXIMUM_COUNTED_PLAY_THRESHOLD_SECONDS = 240
@@ -28,6 +29,7 @@ const PLAYBACK_PROGRESS_CHECK_MS = 2000
 const PLAYBACK_STALL_TIMEOUT_MS = 10000
 const MAXIMUM_STALL_RECOVERY_ATTEMPTS = 2
 const PRELOAD_AHEAD_SECONDS = 15
+const GAPLESS_STARTUP_TIMEOUT_MS = 350
 
 interface TrackPlayResponse {
   counted: boolean
@@ -42,6 +44,7 @@ export function useAudioPlaybackController() {
   const statistics = useStatisticsStore()
   const listenedPlayback = new PlaybackListenAccumulator(player.listenedPlaybackMs)
   const audio = shallowRef<HTMLAudioElement | null>(null)
+  const clockAnalyser = shallowRef<AnalyserNode | null>(null)
   const audioSlots: Array<HTMLAudioElement | null> = [null, null, null]
   const currentTime = ref(player.playbackPosition)
   const duration = ref(0)
@@ -77,13 +80,28 @@ export function useAudioPlaybackController() {
   let reloadOnNextResume = false
   let removeMediaSessionHandlers: () => void = () => undefined
   let playbackAttemptId = 0
+  let clockActive = false
+  let clockStartup: AbortController | null = null
+  let clockHandoff: string | undefined
+  const clock = new WaveAudioClock({
+    progress: updateClockProgress,
+    boundary: finishClockTrack,
+    underrun: fallBackFromClock,
+  })
 
-  watch(currentPlayKey, switchAudioSource)
+  watch(currentPlayKey, (key) => switchAudioSource(key))
   watch([previousUrl, nextUrl], refreshStandbyAudio, { flush: 'post' })
+  watch(() => player.gaplessPlayback, refreshStandbyAudio)
 
-  function switchAudioSource(playKey: string | null) {
+  function switchAudioSource(playKey: string | null, allowClock = true) {
     const previous = audio.value
     const url = player.currentTrack?.streamUrl
+    const promoteClock = !!url && clockActive && (clockHandoff === url
+      || (allowClock && player.isPlaying && clockIsEnabled() && player.playbackPosition === 0 && clock.jumpToUpcoming(url)))
+    clockHandoff = undefined
+    clockStartup?.abort()
+    clockStartup = null
+    if (!promoteClock) stopClock()
     const buffered = url ? findStandbyAudio(url) : undefined
     const element = buffered ?? findFreeAudioSlot()
     audio.value = null
@@ -106,10 +124,21 @@ export function useAudioPlaybackController() {
     isRestoringPosition.value = player.playbackPosition > 0
     if (previous) isRestoringPlayback.value = false
 
-    if (!playKey || !url || !element) {
+    if (!playKey || !url) {
       releaseUnusedStandbyAudio()
       return
     }
+
+    if (promoteClock) {
+      activateClock()
+      return
+    }
+    if (allowClock && player.isPlaying && clockIsEnabled()
+      && (!buffered || buffered.readyState < buffered.HAVE_FUTURE_DATA)) {
+      startClockOrFallback(playKey, url)
+      return
+    }
+    if (!element) return
 
     audio.value = element
     element.dataset.playKey = playKey
@@ -165,8 +194,79 @@ export function useAudioPlaybackController() {
   }
 
   function refreshStandbyAudio() {
+    if (clockActive) clock.setUpcoming(clockIsEnabled() ? nextUrl.value : undefined)
     releaseUnusedStandbyAudio()
     prepareUpcomingAudio()
+  }
+
+  function clockIsEnabled() {
+    return player.gaplessPlayback && typeof AudioContext !== 'undefined'
+      && (player.playbackContext === 'album' || player.playbackContext === 'playlist')
+  }
+
+  function startClockOrFallback(playKey: string, url: string) {
+    const attempt = new AbortController()
+    clockStartup = attempt
+    player.setPlaybackState('loading')
+    const fallback = () => {
+      if (clockStartup !== attempt || currentPlayKey.value !== playKey) return
+      switchAudioSource(playKey, false)
+    }
+    const deadline = window.setTimeout(fallback, GAPLESS_STARTUP_TIMEOUT_MS)
+    attempt.signal.addEventListener('abort', () => window.clearTimeout(deadline), { once: true })
+    void clock.start(url, player.playbackPosition, player.volume, attempt.signal).then(() => {
+      if (clockStartup !== attempt || currentPlayKey.value !== playKey) return
+      clockStartup = null
+      clearTimeout(deadline)
+      if (!player.isPlaying) clock.pause()
+      activateClock()
+    }).catch(fallback)
+  }
+
+  function activateClock() {
+    clockActive = true
+    clockAnalyser.value = clock.analyser
+    clock.setUpcoming(clockIsEnabled() ? nextUrl.value : undefined)
+    refreshStandbyAudio()
+    duration.value = clock.duration
+    currentTime.value = clock.position
+    if (player.isPlaying) activatePlayback(null)
+  }
+
+  function stopClock() {
+    clock.stop()
+    clockActive = false
+    clockAnalyser.value = null
+  }
+
+  function updateClockProgress(position: number) {
+    if (!clockActive || !player.isPlaying) return
+    currentTime.value = position
+    player.setPlaybackPosition(position)
+    player.setListenedPlaybackMs(listenedPlayback.observe(position))
+    maybeRecordCountedPlay()
+  }
+
+  function finishClockTrack(upcomingUrl?: string) {
+    if (!clockActive) return
+    suspendListenedPlayback(currentTime.value)
+    maybeRecordCountedPlay()
+    if (upcomingUrl && upcomingUrl === nextUrl.value && clockIsEnabled()) clockHandoff = upcomingUrl
+    else stopClock()
+    player.setPlaybackPosition(0)
+    void player.finishTrack().finally(() => {
+      if (clockHandoff) {
+        clockHandoff = undefined
+        stopClock()
+      }
+    })
+  }
+
+  function fallBackFromClock(position: number) {
+    suspendListenedPlayback(position)
+    player.setPlaybackPosition(position)
+    player.setPlaybackState('loading')
+    switchAudioSource(currentPlayKey.value, false)
   }
 
   function prepareUpcomingAudio() {
@@ -199,7 +299,29 @@ export function useAudioPlaybackController() {
   watch(
     () => player.isPlaying,
     async (isPlaying) => {
-      if (!audio.value || !player.currentTrack) return
+      if (!player.currentTrack) return
+      if (clockActive) {
+        if (!isPlaying) {
+          suspendListenedPlayback(clock.position)
+          player.setPlaybackPosition(clock.position)
+          clock.pause()
+        } else {
+          const key = currentPlayKey.value
+          try {
+            await clock.resume()
+            if (clockActive && player.isPlaying && currentPlayKey.value === key) activatePlayback(null)
+          } catch {
+            if (clockActive && player.isPlaying && currentPlayKey.value === key) fallBackFromClock(clock.position)
+          }
+        }
+        return
+      }
+      if (clockStartup) return
+      if (isPlaying && (!audio.value || (clockIsEnabled() && player.playbackPosition === 0 && audio.value.paused))) {
+        switchAudioSource(currentPlayKey.value)
+        return
+      }
+      if (!audio.value) return
 
       if (isPlaying) {
         if (currentPlayKey.value) schedulePlaybackHandoff(currentPlayKey.value)
@@ -220,6 +342,7 @@ export function useAudioPlaybackController() {
   watch(
     () => player.volume,
     (volume) => {
+      clock.setVolume(volume)
       if (audio.value) audio.value.volume = volume
     },
     { immediate: true },
@@ -311,14 +434,15 @@ export function useAudioPlaybackController() {
   }
 
   function seekTo(value: number) {
-    if (!audio.value || !duration.value || !Number.isFinite(value)) return
+    if ((!audio.value && !clockActive) || !duration.value || !Number.isFinite(value)) return
 
     suspendListenedPlayback()
     beginSeekFeedback()
     const target = Math.min(duration.value, Math.max(0, value))
-    audio.value.currentTime = target
     currentTime.value = target
-    player.setPlaybackPosition(target)
+    player.setPlaybackPosition(target, true)
+    if (clockActive) switchAudioSource(currentPlayKey.value)
+    else if (audio.value) audio.value.currentTime = target
   }
 
   function onEnded(event?: Event) {
@@ -477,6 +601,11 @@ export function useAudioPlaybackController() {
   }
 
   function persistCurrentPlaybackState() {
+    if (clockActive) {
+      suspendListenedPlayback(clock.position)
+      player.setPlaybackPosition(clock.position)
+      return
+    }
     if (!audio.value || !player.currentTrack) return
 
     suspendListenedPlayback(audio.value.currentTime)
@@ -805,6 +934,9 @@ export function useAudioPlaybackController() {
 
   onBeforeUnmount(() => {
     persistCurrentPlaybackState()
+    clockStartup?.abort()
+    clockStartup = null
+    clock.close()
     window.removeEventListener('beforeunload', persistCurrentPlaybackState)
     clearPlaybackHandoffTimers()
     clearPlaybackErrorRetry()
@@ -831,6 +963,7 @@ export function useAudioPlaybackController() {
 
   return {
     audio,
+    clockAnalyser,
     currentTime,
     duration,
     onCanPlay,

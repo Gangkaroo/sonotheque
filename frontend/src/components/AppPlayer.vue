@@ -25,6 +25,7 @@ const player = usePlayerStore()
 const playlists = usePlaylistsStore()
 const {
   audio,
+  clockAnalyser,
   currentTime,
   duration,
   onCanPlay,
@@ -289,6 +290,7 @@ async function createPlaylistFromQueue() {
       :artist-names="artistNames"
       :artist-route="artistRoute"
       :audio-element="audio"
+      :clock-analyser="clockAnalyser"
       :current-time="currentTime"
       :duration="duration"
       :playback-state-text="playbackStateText"

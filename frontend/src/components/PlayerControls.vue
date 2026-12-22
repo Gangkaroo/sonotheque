@@ -17,6 +17,7 @@ const props = defineProps<{
   artistNames: string
   artistRoute: RouteLocationRaw | null
   audioElement: HTMLAudioElement | null
+  clockAnalyser?: AnalyserNode | null
   currentTime: number
   duration: number
   playbackStateText: string | null
@@ -121,6 +122,7 @@ function formatTime(value: number) {
       class="player-visualizer"
       :active="!collapsed && player.playbackState === 'playing'"
       :audio-element="audioElement"
+      :clock-analyser="clockAnalyser"
       :enabled="player.visualizerEnabled"
     />
 
@@ -285,6 +287,17 @@ function formatTime(value: number) {
                   hide-details
                   :label="t(`player.repeat.${player.repeatTarget}`)"
                   @update:model-value="player.setRepeatPlay($event === true)"
+                />
+              </template>
+            </v-tooltip>
+            <v-tooltip :text="t('player.gaplessHint')" location="top" max-width="280">
+              <template #activator="{ props: tooltipProps }">
+                <v-switch
+                  v-bind="tooltipProps"
+                  v-model="player.gaplessPlayback"
+                  color="primary"
+                  hide-details
+                  :label="t('player.gapless')"
                 />
               </template>
             </v-tooltip>
