@@ -2,14 +2,17 @@
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-22
+
 - Buffer the next queued track before it starts and retain the previous track for
-  quicker navigation. Start manual track switches as soon as the browser can play them.
-- Add optional gapless playback for supported PCM WAV tracks in albums and playlists.
-  It reads short byte ranges and falls back to regular playback for other formats.
-- Extend gapless playback to FLAC and MP3. Decode short batches ahead of playback,
-  and use MP3 gapless metadata when present to trim encoder delay and padding.
-- Prevent premature gapless joins when the final batch is still decoding, and
-  terminate canceled decoder workers even when startup is stalled.
+  quicker navigation. Start manual switches as soon as enough audio is available.
+- Add opt-in gapless playback for compatible PCM WAV, FLAC, and MP3 tracks in
+  albums and playlists. Decode short batches ahead of playback and use supported
+  MP3 gapless metadata to trim encoder delay and padding. Fall back to regular
+  streaming on unsupported files or slow starts.
+- Wait for the final decoded batch before scheduling the next track, and reclaim
+  canceled decoder workers even when startup stalls. Verify gapless transitions
+  and fast manual fallback in Firefox and Chromium.
 
 ## 0.8.0 - 2026-12-21
 

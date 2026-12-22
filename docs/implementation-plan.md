@@ -82,7 +82,7 @@ The implemented release baseline and active roadmap include:
 - Repeat for tracks, albums, and playlists; independent album/playlist Shuffle
   that reshuffles between repeat passes
 - Adjacent-track buffering and optional shared-clock gapless playback for
-  compatible WAV, FLAC, and MP3 tracks in albums and playlists (unreleased)
+  compatible WAV, FLAC, and MP3 tracks in albums and playlists
 - Visible current playback queue with album and track queue actions
 - Favorite tracks and favorite albums with browse sections
 - Favorites use the main catalog's default ordering and search behavior, with
@@ -624,9 +624,8 @@ optimizations rather than current behavior.
 
 ### Current Status
 
-Latest published release: [`v0.8.0`](https://github.com/Gangkaroo/sonotheque/releases/tag/v0.8.0).
-Development adds buffering, gapless playback, and decoder lifecycle fixes that
-are not part of that release.
+Release checkpoint: [`v0.9.0`](https://github.com/Gangkaroo/sonotheque/releases/tag/v0.9.0)
+includes adjacent-track buffering, gapless playback, and decoder lifecycle fixes.
 
 Completed:
 
@@ -1118,16 +1117,16 @@ into a general-purpose file manager.
 - Add continuous play and random continuation settings. (Complete)
 - Add Repeat and independent album/playlist Shuffle. Keep the current track
   stable when toggling Shuffle, preserve manual queue moves, and reshuffle
-  between repeat passes. (Released in `v0.8.0`)
+  between repeat passes. (Repeat released in `v0.7.1`; Shuffle in `v0.8.0`)
 - Buffer adjacent tracks without waiting for the whole file before starting a
-  manual switch. (Complete on `development`, unreleased)
+  manual switch. (Complete in `v0.9.0`)
 - Add an opt-in shared audio clock with bounded decoding for compatible PCM WAV,
   FLAC, and MP3 album/playlist sequences. Adjacent tracks must have the same
   sample rate, and MP3 padding can only be removed when supported metadata is
   present. Unsupported sources, cold compressed seeks, and slow starts use the
   regular streaming path. Split-tone tests measured no added silence in Firefox
   or Chromium; these results cover the tested fixtures, not every file or device.
-  (Complete on `development`, unreleased)
+  (Complete in `v0.9.0`)
 - Continue by album when album playback reaches the end, and switch visible album detail pages accordingly. (Complete)
 - Continue by track when track-list playback reaches the end. (Complete)
 - Make player metadata navigable: track title opens track detail, album opens
@@ -1783,7 +1782,7 @@ CPU/CUDA and architecture support policy are now in place. Optional analysis
 stays disabled when the host cannot build or run its native analyzer;
 Sonotheque never silently uses emulation or a different accelerator.
 
-`v0.8.0` is the published Shuffle release. For the next release, validate the
+`v0.9.0` is the buffering and gapless playback checkpoint. For each release, validate the
 exact commit on `development`, merge it into `master`, and push `master` before
 creating the version tag. The tag-driven workflow validates and publishes the
 portable packages using the dated `CHANGELOG.md` entry. Leave old and unpublished
