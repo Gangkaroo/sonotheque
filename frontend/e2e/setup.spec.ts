@@ -3,7 +3,7 @@
 import { expect, test } from '@playwright/test'
 
 import { apiRequest, waitForScan } from './packaged-api'
-import { baseURL } from './packaged-stack'
+import { baseURL, writePackagedLogs } from './packaged-stack'
 
 interface ScanRunPayload { id: number }
 
@@ -15,6 +15,12 @@ interface LibraryRootPayload {
 }
 
 interface HydraCollection<T> { member: T[] }
+
+test.afterEach(async ({ page }, testInfo) => {
+  if (testInfo.status === testInfo.expectedStatus) return
+  writePackagedLogs()
+  await testInfo.attach('setup-page-url', { body: page.url(), contentType: 'text/plain' })
+})
 
 test('configures and scans a new packaged installation', async ({ page }) => {
   test.setTimeout(180_000)
@@ -36,7 +42,17 @@ test('configures and scans a new packaged installation', async ({ page }) => {
   await rootDialog.getByRole('textbox', { name: 'Cover path 1', exact: true }).fill('cover.jpg')
   await rootDialog.getByRole('button', { name: 'Add cover path', exact: true }).click()
   await rootDialog.getByRole('textbox', { name: 'Cover path 2', exact: true }).fill('Disc 1/cover.jpg')
-  await rootDialog.getByRole('button', { name: 'Add root' }).click()
+  const addRoot = rootDialog.getByRole('button', { name: 'Add root', exact: true })
+  await expect(addRoot).toBeInViewport({ ratio: 1 })
+
+  const [createRoot] = await Promise.all([
+    page.waitForResponse(
+      (response) => response.url().endsWith('/api/library_roots') && response.request().method() === 'POST',
+      { timeout: 20_000 },
+    ),
+    addRoot.click(),
+  ])
+  expect(createRoot.status(), `Creating the fixture root returned: ${await createRoot.text()}`).toBe(201)
 
   await expect(rootDialog).toBeHidden()
   await expect(page.getByText('Packaged Fixture', { exact: true })).toBeVisible()

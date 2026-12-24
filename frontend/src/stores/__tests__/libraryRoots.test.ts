@@ -31,4 +31,29 @@ describe('library roots store', () => {
     const request = fetchMock.mock.lastCall?.[1] as RequestInit
     expect(new Headers(request.headers).get('Content-Type')).toBe('application/merge-patch+json')
   })
+
+  it('keeps a newly created root when an older list request finishes afterward', async () => {
+    let finishLoad!: (response: Response) => void
+    const pendingLoad = new Promise<Response>((resolve) => { finishLoad = resolve })
+    const input = {
+      name: 'Main', path: '/music/root-1', coverImagePaths: ['cover.jpg'], excludedDirectories: [],
+    }
+    const root = { id: 1, ...input }
+    const fetchMock = vi.fn()
+      .mockReturnValueOnce(pendingLoad)
+      .mockResolvedValueOnce(Response.json(root, { status: 201 }))
+      .mockResolvedValueOnce(Response.json({ member: [root] }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const store = useLibraryRootsStore()
+    const initialLoad = store.load()
+    await store.create(input)
+    finishLoad(Response.json({ member: [] }))
+    await initialLoad
+
+    expect(store.roots).toEqual([root])
+    expect(store.loading).toBe(false)
+    await store.load()
+    expect(store.roots).toEqual([root])
+  })
 })

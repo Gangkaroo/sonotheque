@@ -127,7 +127,13 @@ function removeExcludedFolder(path: string) {
 </script>
 
 <template>
-  <v-dialog :model-value="modelValue" max-width="640" @update:model-value="emit('update:modelValue', $event)">
+  <v-dialog
+    :model-value="modelValue"
+    max-width="640"
+    persistent
+    scrollable
+    @update:model-value="emit('update:modelValue', $event)"
+  >
     <v-card
       :title="root ? t('settings.editRootTitle') : t('settings.addRoot')"
       :prepend-icon="root ? 'mdi-pencil-outline' : 'mdi-folder-plus-outline'"
@@ -241,7 +247,7 @@ function removeExcludedFolder(path: string) {
       </v-card-text>
       <v-card-actions>
         <v-spacer />
-        <v-btn @click="close">{{ t('settings.cancel') }}</v-btn>
+        <v-btn :disabled="libraryRoots.saving" @click="close">{{ t('settings.cancel') }}</v-btn>
         <v-btn color="primary" variant="flat" :loading="libraryRoots.saving" @click="save">
           {{ root ? t('settings.saveChanges') : t('settings.saveRoot') }}
         </v-btn>

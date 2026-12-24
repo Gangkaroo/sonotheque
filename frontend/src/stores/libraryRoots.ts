@@ -49,17 +49,33 @@ export const useLibraryRootsStore = defineStore('libraryRoots', () => {
   const saving = ref(false)
   const error = ref<string | null>(null)
   const hasRoots = computed(() => roots.value.length > 0)
+  let listVersion = 0
+  let foregroundLoads = 0
 
   async function load({ silent = false } = {}) {
-    if (!silent) loading.value = true
+    const version = ++listVersion
+    if (!silent) {
+      foregroundLoads++
+      loading.value = true
+    }
     error.value = null
     try {
-      roots.value = (await apiRequest<HydraCollection<LibraryRoot>>('/library_roots')).member
+      const { member } = await apiRequest<HydraCollection<LibraryRoot>>('/library_roots')
+      if (version === listVersion) roots.value = member
     } catch (cause) {
-      error.value = cause instanceof Error ? cause.message : 'Unable to load library roots.'
+      if (version === listVersion) {
+        error.value = cause instanceof Error ? cause.message : 'Unable to load library roots.'
+      }
     } finally {
-      if (!silent) loading.value = false
+      if (!silent) loading.value = --foregroundLoads > 0
     }
+  }
+
+  function applySavedRoot(root: LibraryRoot) {
+    // A list request started before the save may still return the old catalog.
+    listVersion++
+    roots.value = [...roots.value.filter((existing) => existing.id !== root.id), root]
+      .sort((left, right) => left.name.localeCompare(right.name))
   }
 
   async function create(input: CreateLibraryRootInput) {
@@ -70,7 +86,7 @@ export const useLibraryRootsStore = defineStore('libraryRoots', () => {
         method: 'POST',
         body: JSON.stringify(input),
       })
-      roots.value = [...roots.value, root].sort((left, right) => left.name.localeCompare(right.name))
+      applySavedRoot(root)
       return root
     } finally {
       saving.value = false
@@ -86,9 +102,7 @@ export const useLibraryRootsStore = defineStore('libraryRoots', () => {
         headers: { 'Content-Type': 'application/merge-patch+json' },
         body: JSON.stringify(input),
       })
-      roots.value = roots.value
-        .map((existing) => existing.id === id ? root : existing)
-        .sort((left, right) => left.name.localeCompare(right.name))
+      applySavedRoot(root)
       return root
     } finally {
       saving.value = false
@@ -97,10 +111,12 @@ export const useLibraryRootsStore = defineStore('libraryRoots', () => {
 
   async function remove(id: number) {
     await apiRequest<void>(`/library_roots/${id}`, { method: 'DELETE' })
+    listVersion++
     roots.value = roots.value.filter((root) => root.id !== id)
   }
 
   function clear() {
+    listVersion++
     roots.value = []
     error.value = null
   }
