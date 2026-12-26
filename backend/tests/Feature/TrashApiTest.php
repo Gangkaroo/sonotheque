@@ -5,6 +5,9 @@ namespace Tests\Feature;
 use App\Enums\MediaFileStatus;
 use App\Models\Album;
 use App\Models\Artist;
+use App\Models\AudioAnalysisArtifact;
+use App\Models\AudioAnalysisProfile;
+use App\Models\AudioAnalysisRun;
 use App\Models\FavoriteTrack;
 use App\Models\Genre;
 use App\Models\Library;
@@ -13,7 +16,9 @@ use App\Models\MediaFile;
 use App\Models\Playlist;
 use App\Models\Track;
 use App\Models\TrackPlayStatistic;
+use App\Music\Intelligence\AudioVectorIndex;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class TrashApiTest extends TestCase
@@ -107,6 +112,96 @@ class TrashApiTest extends TestCase
         $this->assertDatabaseHas(Track::class, ['id' => $retained->id]);
         $this->assertDatabaseHas(Artist::class, ['name' => 'Bjoerk']);
         $this->assertDatabaseHas(Genre::class, ['name' => 'Alternative']);
+    }
+
+    public function test_analysis_is_removed_only_when_the_last_copy_is_purged(): void
+    {
+        $archive = $this->createRoot('Archive', 'D:/Archive');
+        $recent = $this->createRoot('Recent', 'E:/Recent');
+        $first = $this->createTrack($archive, 'Artist', 'Album', 'Track', MediaFileStatus::Missing);
+        $second = $this->createTrack($recent, 'Artist', 'Album', 'Track', MediaFileStatus::Missing);
+        $fingerprint = str_repeat('a', 64);
+        foreach ([$first, $second] as $track) {
+            $track->mediaFile()->update([
+                'content_fingerprint' => $fingerprint,
+                'content_fingerprint_version' => 1,
+            ]);
+        }
+        $artifact = $this->createAnalysisArtifact($fingerprint);
+        $unrelated = $this->createAnalysisArtifact(str_repeat('b', 64), $artifact->profile);
+
+        $this->deleteJson("/api/trash/tracks/{$first->id}")->assertNoContent();
+        $this->assertDatabaseHas(AudioAnalysisArtifact::class, ['id' => $artifact->id]);
+        $this->assertDatabaseHas('audio_analysis_vectors', ['audio_analysis_artifact_id' => $artifact->id]);
+
+        $this->deleteJson('/api/trash/tracks', ['trackIds' => [$second->id]])->assertOk();
+        $this->assertDatabaseMissing(AudioAnalysisArtifact::class, ['id' => $artifact->id]);
+        $this->assertDatabaseMissing('audio_analysis_vectors', ['audio_analysis_artifact_id' => $artifact->id]);
+        $this->assertDatabaseHas(AudioAnalysisProfile::class, ['id' => $artifact->audio_analysis_profile_id]);
+        $this->assertDatabaseHas(AudioAnalysisArtifact::class, ['id' => $unrelated->id]);
+    }
+
+    public function test_purge_reclaims_old_analysis_linked_to_the_track_but_keeps_live_references(): void
+    {
+        $root = $this->createRoot('Archive', 'D:/Archive');
+        $missing = $this->createTrack($root, 'Artist', 'Old Album', 'Track', MediaFileStatus::Missing);
+        $retained = $this->createTrack($root, 'Artist', 'Other Album', 'Track', MediaFileStatus::Available);
+        $unused = $this->createAnalysisArtifact(str_repeat('c', 64));
+        $shared = $this->createAnalysisArtifact(str_repeat('d', 64), $unused->profile);
+        $run = AudioAnalysisRun::create([
+            'audio_analysis_profile_id' => $unused->audio_analysis_profile_id,
+            'selection_seed' => Str::uuid(),
+            'requested_track_count' => 3,
+            'selected_track_count' => 2,
+        ]);
+        foreach ([[$missing, $unused], [$retained, $shared]] as $position => [$track, $artifact]) {
+            $run->items()->create([
+                'track_id' => $track->id,
+                'audio_analysis_artifact_id' => $artifact->id,
+                'content_fingerprint' => $artifact->content_fingerprint,
+                'content_fingerprint_version' => 1,
+                'position' => $position,
+                'status' => 'completed',
+            ]);
+        }
+        $missing->mediaFile()->update([
+            'content_fingerprint' => $shared->content_fingerprint,
+            'content_fingerprint_version' => 1,
+        ]);
+
+        $this->deleteJson("/api/trash/tracks/{$missing->id}")->assertNoContent();
+        $this->assertDatabaseMissing(AudioAnalysisArtifact::class, ['id' => $unused->id]);
+        $this->assertDatabaseHas(AudioAnalysisArtifact::class, ['id' => $shared->id]);
+        $this->assertDatabaseHas('audio_analysis_run_items', [
+            'track_id' => $retained->id,
+            'audio_analysis_artifact_id' => $shared->id,
+        ]);
+    }
+
+    private function createAnalysisArtifact(string $fingerprint, ?AudioAnalysisProfile $profile = null): AudioAnalysisArtifact
+    {
+        $profile ??= AudioAnalysisProfile::create([
+            'profile_key' => 'test',
+            'protocol_version' => 1,
+            'analyzer_name' => 'Test analyzer',
+            'analyzer_version' => '1',
+            'analyzer_license' => 'Test',
+            'model_name' => 'Test model',
+            'model_version' => '1',
+            'model_checksum' => str_repeat('0', 64),
+            'model_license' => 'Test',
+            'embedding_dimensions' => AudioVectorIndex::DIMENSIONS,
+            'sample_rate' => 16000,
+        ]);
+        $embedding = array_fill(0, AudioVectorIndex::DIMENSIONS, 0.1);
+        $artifact = $profile->artifacts()->create([
+            'content_fingerprint' => $fingerprint,
+            'content_fingerprint_version' => 1,
+            'embedding' => $embedding,
+        ]);
+        app(AudioVectorIndex::class)->synchronize($artifact, $embedding);
+
+        return $artifact;
     }
 
     private function createRoot(string $name, string $path): LibraryRoot

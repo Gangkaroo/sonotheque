@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Enums\MediaFileStatus;
 use App\Models\Album;
 use App\Models\Artist;
+use App\Models\AudioAnalysisArtifact;
+use App\Models\AudioAnalysisRunItem;
 use App\Models\Genre;
 use App\Models\MediaFile;
 use App\Models\Playlist;
@@ -95,7 +97,7 @@ class TrashController extends Controller
     private function purge(Collection $trackIds): void
     {
         $tracks = Track::query()
-            ->with('mediaFile:id,status')
+            ->with('mediaFile:id,status,content_fingerprint')
             ->whereKey($trackIds->all())
             ->get(['id', 'album_id', 'media_file_id']);
 
@@ -114,6 +116,7 @@ class TrashController extends Controller
             ->pluck('playlist_id');
         $albumIds = $tracks->pluck('album_id')->unique()->values();
         $mediaFileIds = $tracks->pluck('media_file_id')->unique()->values();
+        $fingerprints = $tracks->pluck('mediaFile.content_fingerprint')->filter();
         $artistIds = DB::table('artist_track')
             ->whereIn('track_id', $trackIds->all())
             ->pluck('artist_id')
@@ -134,11 +137,22 @@ class TrashController extends Controller
         DB::transaction(function () use (
             $albumIds,
             $artistIds,
+            $fingerprints,
             $genreIds,
             $mediaFileIds,
             $playlistIds,
+            $trackIds,
         ): void {
+            $fingerprints = $fingerprints->merge(AudioAnalysisRunItem::query()
+                ->whereIn('track_id', $trackIds)
+                ->whereNotNull('audio_analysis_artifact_id')
+                ->whereNotNull('content_fingerprint')
+                ->pluck('content_fingerprint'))
+                ->unique()
+                ->values();
+
             MediaFile::query()->whereKey($mediaFileIds->all())->delete();
+            $this->deleteUnreferencedAnalysis($fingerprints);
             $this->normalizePlaylistPositions($playlistIds);
 
             Album::query()
@@ -157,6 +171,22 @@ class TrashController extends Controller
         });
 
         $this->playlistSynchronizationDispatcher->playlists($playlistIds);
+    }
+
+    /** @param Collection<int, string> $fingerprints */
+    private function deleteUnreferencedAnalysis(Collection $fingerprints): void
+    {
+        if ($fingerprints->isEmpty()) {
+            return;
+        }
+
+        AudioAnalysisArtifact::query()
+            ->whereIn('content_fingerprint', $fingerprints)
+            ->whereNotExists(MediaFile::query()
+                ->whereColumn('media_files.content_fingerprint', 'audio_analysis_artifacts.content_fingerprint')
+                ->toBase())
+            ->whereDoesntHave('runItems', fn (Builder $items) => $items->whereNotNull('track_id'))
+            ->delete();
     }
 
     /** @param Collection<int, int> $playlistIds */
