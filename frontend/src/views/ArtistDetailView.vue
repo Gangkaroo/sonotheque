@@ -270,7 +270,12 @@ function syncDetailStateToRoute() {
     {{ catalog.artistDetailError }}
   </v-alert>
 
-  <v-skeleton-loader v-else-if="catalog.artistDetailLoading" type="card, table-heading, list-item-two-line@5" />
+  <v-skeleton-loader
+    v-else-if="catalog.artistDetailLoading"
+    class="mb-8"
+    height="272"
+    type="list-item-avatar-two-line, table-heading, actions"
+  />
 
   <template v-else-if="artist">
     <v-card border rounded="xl" class="mb-8">
@@ -351,11 +356,17 @@ function syncDetailStateToRoute() {
         </v-btn>
       </v-card-actions>
     </v-card>
+  </template>
 
+  <template v-if="!catalog.artistDetailError && (artist || catalog.artistDetailLoading)">
     <v-card border rounded="xl" class="mb-8">
       <v-tabs v-model="activeTab" color="primary" grow>
-        <v-tab prepend-icon="mdi-album" value="albums">{{ t('artists.albums') }} ({{ artist.albumCount }})</v-tab>
-        <v-tab prepend-icon="mdi-music-note" value="tracks">{{ t('artists.tracks') }} ({{ artist.trackCount }})</v-tab>
+        <v-tab prepend-icon="mdi-album" value="albums">
+          {{ t('artists.albums') }}<template v-if="artist"> ({{ artist.albumCount }})</template>
+        </v-tab>
+        <v-tab prepend-icon="mdi-music-note" value="tracks">
+          {{ t('artists.tracks') }}<template v-if="artist"> ({{ artist.trackCount }})</template>
+        </v-tab>
       </v-tabs>
       <v-divider />
 
@@ -494,7 +505,7 @@ function syncDetailStateToRoute() {
     </v-card>
 
     <AlbumOnlineInformation
-      v-if="artist.representativeTrackId"
+      v-if="artist?.representativeTrackId"
       :artist-id="artist.id"
       :track-id="artist.representativeTrackId"
       content="artist"
