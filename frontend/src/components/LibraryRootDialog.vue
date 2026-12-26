@@ -17,6 +17,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const saveTimeoutMs = 15_000
 const libraryRoots = useLibraryRootsStore()
 const folderBrowserDialog = ref(false)
 const excludeFolderBrowserDialog = ref(false)
@@ -71,6 +72,7 @@ function selectFolder(path: string) {
 }
 
 async function save() {
+  if (libraryRoots.saving) return
   clearErrors()
   const input = {
     name: form.name,
@@ -81,13 +83,18 @@ async function save() {
     watchReconcileIntervalMinutes: form.watchReconcileIntervalMinutes,
   }
 
+  const signal = AbortSignal.timeout(saveTimeoutMs)
   try {
     const root = props.root
-      ? await libraryRoots.update(props.root.id, input)
-      : await libraryRoots.create({ ...input, path: form.path })
+      ? await libraryRoots.update(props.root.id, input, signal)
+      : await libraryRoots.create({ ...input, path: form.path }, signal)
     emit('saved', root)
     close()
   } catch (cause) {
+    if (signal.aborted) {
+      submitError.value = t('settings.saveTimeout')
+      return
+    }
     if (cause instanceof ApiError) {
       Object.assign(fieldErrors, cause.violations)
       submitError.value = cause.message
@@ -130,7 +137,7 @@ function removeExcludedFolder(path: string) {
   <v-dialog
     :model-value="modelValue"
     max-width="640"
-    persistent
+    :persistent="libraryRoots.saving"
     scrollable
     @update:model-value="emit('update:modelValue', $event)"
   >

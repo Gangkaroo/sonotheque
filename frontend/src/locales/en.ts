@@ -1442,6 +1442,7 @@ export default {
     saveRoot: 'Add root',
     saveChanges: 'Save changes',
     saveError: 'The library root could not be saved.',
+    saveTimeout: 'Saving timed out. Reload the page to check whether the change was saved before retrying.',
     pause: 'Pause',
     resume: 'Resume',
     cancel: 'Cancel',

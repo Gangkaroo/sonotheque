@@ -1442,6 +1442,7 @@ export default {
     saveRoot: 'Ordner hinzufügen',
     saveChanges: 'Änderungen speichern',
     saveError: 'Der Bibliotheksordner konnte nicht gespeichert werden.',
+    saveTimeout: 'Zeitüberschreitung beim Speichern. Lade die Seite neu, um vor einem erneuten Versuch zu prüfen, ob die Änderung gespeichert wurde.',
     pause: 'Pausieren',
     resume: 'Fortsetzen',
     cancel: 'Abbrechen',

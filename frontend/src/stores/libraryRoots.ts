@@ -50,14 +50,10 @@ export const useLibraryRootsStore = defineStore('libraryRoots', () => {
   const error = ref<string | null>(null)
   const hasRoots = computed(() => roots.value.length > 0)
   let listVersion = 0
+  let pendingList: Promise<void> | null = null
   let foregroundLoads = 0
 
-  async function load({ silent = false } = {}) {
-    const version = ++listVersion
-    if (!silent) {
-      foregroundLoads++
-      loading.value = true
-    }
+  async function requestList(version: number) {
     error.value = null
     try {
       const { member } = await apiRequest<HydraCollection<LibraryRoot>>('/library_roots')
@@ -67,56 +63,65 @@ export const useLibraryRootsStore = defineStore('libraryRoots', () => {
         error.value = cause instanceof Error ? cause.message : 'Unable to load library roots.'
       }
     } finally {
+      if (version === listVersion) pendingList = null
+    }
+  }
+
+  async function load({ silent = false } = {}) {
+    if (!silent) {
+      foregroundLoads++
+      loading.value = true
+    }
+    try {
+      pendingList ??= requestList(listVersion)
+      await pendingList
+    } finally {
       if (!silent) loading.value = --foregroundLoads > 0
     }
   }
 
-  function applySavedRoot(root: LibraryRoot) {
-    // A list request started before the save may still return the old catalog.
+  function invalidateList() {
+    // Let new callers fetch fresh data, but do not apply a pre-mutation response.
     listVersion++
-    roots.value = [...roots.value.filter((existing) => existing.id !== root.id), root]
-      .sort((left, right) => left.name.localeCompare(right.name))
+    pendingList = null
   }
 
-  async function create(input: CreateLibraryRootInput) {
+  async function saveRoot(path: string, request: RequestInit) {
     saving.value = true
     error.value = null
     try {
-      const root = await apiRequest<LibraryRoot>('/library_roots', {
-        method: 'POST',
-        body: JSON.stringify(input),
-      })
-      applySavedRoot(root)
+      const root = await apiRequest<LibraryRoot>(path, request)
+      request.signal?.throwIfAborted()
+      invalidateList()
+      roots.value = [...roots.value.filter((existing) => existing.id !== root.id), root]
+        .sort((left, right) => left.name.localeCompare(right.name))
       return root
     } finally {
       saving.value = false
     }
   }
 
-  async function update(id: number, input: UpdateLibraryRootInput) {
-    saving.value = true
-    error.value = null
-    try {
-      const root = await apiRequest<LibraryRoot>(`/library_roots/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/merge-patch+json' },
-        body: JSON.stringify(input),
-      })
-      applySavedRoot(root)
-      return root
-    } finally {
-      saving.value = false
-    }
+  function create(input: CreateLibraryRootInput, signal?: AbortSignal) {
+    return saveRoot('/library_roots', { method: 'POST', body: JSON.stringify(input), signal })
+  }
+
+  function update(id: number, input: UpdateLibraryRootInput, signal?: AbortSignal) {
+    return saveRoot(`/library_roots/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/merge-patch+json' },
+      body: JSON.stringify(input),
+      signal,
+    })
   }
 
   async function remove(id: number) {
     await apiRequest<void>(`/library_roots/${id}`, { method: 'DELETE' })
-    listVersion++
+    invalidateList()
     roots.value = roots.value.filter((root) => root.id !== id)
   }
 
   function clear() {
-    listVersion++
+    invalidateList()
     roots.value = []
     error.value = null
   }
