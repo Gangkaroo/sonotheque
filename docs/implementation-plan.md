@@ -624,8 +624,10 @@ optimizations rather than current behavior.
 
 ### Current Status
 
-Release checkpoint: [`v0.9.0`](https://github.com/Gangkaroo/sonotheque/releases/tag/v0.9.0)
-includes adjacent-track buffering, gapless playback, and decoder lifecycle fixes.
+Release checkpoint: [`v0.9.1`](https://github.com/Gangkaroo/sonotheque/releases/tag/v0.9.1)
+includes more reliable first-run setup, faster audio analysis without reindexing,
+and earlier album thumbnail loading on artist pages. It builds on the adjacent-track
+buffering and gapless playback released in `v0.9.0`.
 
 Completed:
 
@@ -1782,9 +1784,10 @@ CPU/CUDA and architecture support policy are now in place. Optional analysis
 stays disabled when the host cannot build or run its native analyzer;
 Sonotheque never silently uses emulation or a different accelerator.
 
-`v0.9.0` is the buffering and gapless playback checkpoint. For each release, validate the
-exact commit on `development`, merge it into `master`, and push `master` before
-creating the version tag. The tag-driven workflow validates and publishes the
+`v0.9.1` is the first patch release after the buffering and gapless playback
+checkpoint. For each release, validate the exact commit on `development`,
+merge it into `master`, and push `master` before creating the version tag.
+The tag-driven workflow validates and publishes the
 portable packages using the dated `CHANGELOG.md` entry. Leave old and unpublished
 tags unchanged; never create a retroactive tag for newer development.
 

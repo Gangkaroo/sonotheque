@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.9.1 - 2026-12-26
+
+- Make first-run library setup more reliable. Keep the saved library-root filter
+  during overlapping requests, let Escape close the idle dialog, and preserve
+  the form when a save times out. Retain browser diagnostics on setup failures.
+- Speed up audio intelligence by decoding eligible tracks once for all analysis
+  windows. Longer tracks still use the existing loader. Keep the TensorFlow
+  model and analysis profile unchanged so existing results remain reusable.
+- Start loading album thumbnails as soon as the album list is ready on artist
+  pages, without waiting for artist details and playback statistics.
+
 ## 0.9.0 - 2026-12-22
 
 - Buffer the next queued track before it starts and retain the previous track for
