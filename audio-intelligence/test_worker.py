@@ -2,7 +2,7 @@ from io import BytesIO, StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 import worker
 
@@ -282,3 +282,57 @@ class WorkerTest(TestCase):
             endTime=45.0,
         )
         configured_loader.assert_called_once_with()
+
+    def test_audio_windows_share_a_decode_and_preserve_essentia_trim_boundaries(self) -> None:
+        source = Path("/music/track.flac")
+        windows = worker.representative_windows(worker.MAX_BUFFERED_TRACK_SECONDS)
+        audio = object()
+        trimmers = [Mock(return_value=object()) for _ in windows]
+        standard = SimpleNamespace(Trimmer=Mock(side_effect=trimmers))
+
+        with patch.object(worker, "load_audio_window", return_value=audio) as load:
+            result = list(worker.load_audio_windows(
+                source, windows, worker.MAX_BUFFERED_TRACK_SECONDS, standard,
+            ))
+
+        load.assert_called_once_with(source, 0.0, windows[-1][1], standard)
+        self.assertEqual([
+            call(sampleRate=44100, startTime=start, endTime=end) for start, end in windows
+        ], standard.Trimmer.call_args_list)
+        self.assertEqual([trimmer.return_value for trimmer in trimmers], result)
+        for trimmer in trimmers:
+            trimmer.assert_called_once_with(audio)
+
+    def test_audio_windows_keep_the_existing_loader_for_long_or_single_window_tracks(self) -> None:
+        source = Path("/music/track.mp3")
+        standard = Mock()
+        for duration in (worker.MAX_BUFFERED_TRACK_SECONDS + 1, None, 45.0):
+            with self.subTest(duration=duration):
+                windows = worker.representative_windows(duration)
+                with patch.object(worker, "load_audio_window", side_effect=range(len(windows))) as load:
+                    result = list(worker.load_audio_windows(source, windows, duration, standard))
+
+                self.assertEqual(list(range(len(windows))), result)
+                self.assertEqual([
+                    call(source, start, end, standard) for start, end in windows
+                ], load.call_args_list)
+        standard.Trimmer.assert_not_called()
+
+    def test_failed_buffering_retries_every_window_using_the_existing_loader(self) -> None:
+        source = Path("/music/track.wav")
+        windows = worker.representative_windows(240.0)
+        for fail_during_load in (True, False):
+            with self.subTest(fail_during_load=fail_during_load):
+                failure = RuntimeError("buffered decode failed")
+                standard = SimpleNamespace(
+                    Trimmer=Mock(side_effect=[Mock(return_value="discarded"), failure]),
+                )
+                loads = [failure if fail_during_load else object(), *range(len(windows))]
+                with patch.object(worker, "load_audio_window", side_effect=loads) as load:
+                    result = list(worker.load_audio_windows(source, windows, 240.0, standard))
+
+                self.assertEqual(list(range(len(windows))), result)
+                self.assertEqual([
+                    call(source, 0.0, windows[-1][1], standard),
+                    *(call(source, start, end, standard) for start, end in windows),
+                ], load.call_args_list)

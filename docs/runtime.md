@@ -318,6 +318,13 @@ analysis remains on its existing sequential path, never requests Docker GPU
 devices, and works without CUDA or an NVIDIA runtime. A machine without CUDA
 should retain `AUDIO_INTELLIGENCE_ACCELERATOR=cpu` and use the CPU image.
 
+Both execution methods share the audio loader. For tracks up to six minutes with
+multiple representative windows, it decodes once through the last window and
+uses the same Essentia trims on the shared buffer. Longer tracks and single
+windows still use the per-window loader, which is also the fallback if the
+buffered path fails. The window selection, features, embedding model and
+analysis profile are unchanged, so existing analysis results remain reusable.
+
 Before the preparation pipeline, two identical five-track comparisons on the
 GTX 1070 reduced wall time from 76.0 to 59.8 seconds and from 63.2 to 54.2
 seconds through cross-window model batching. With the preparation pipeline,

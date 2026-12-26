@@ -17,6 +17,7 @@ import socket
 import socketserver
 import sys
 import time
+from collections.abc import Iterator
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,8 @@ MODEL_VERSION = "1"
 MODEL_LICENSE = "CC BY-NC-SA 4.0"
 ANALYZER_LICENSE = "AGPL-3.0"
 WINDOW_SECONDS = 30.0
+FEATURE_SAMPLE_RATE = 44100
+MAX_BUFFERED_TRACK_SECONDS = 360.0
 FRAME_SIZE = 512
 HOP_SIZE = 256
 PATCH_SIZE = 128
@@ -99,7 +102,7 @@ def profile(model_path: Path, essentia_version: str) -> dict[str, Any]:
         "embeddingDimensions": EMBEDDING_DIMENSIONS,
         "sampleRate": 16000,
         "manifest": {
-            "featureSampleRate": 44100,
+            "featureSampleRate": FEATURE_SAMPLE_RATE,
             "windowSeconds": WINDOW_SECONDS,
             "windowStrategy": "full-short-or-three-representative-windows",
             "embeddingOutput": "PartitionedCall:1",
@@ -318,11 +321,36 @@ def load_audio_window(
 ) -> Any:
     return standard.EasyLoader(
         filename=str(source),
-        sampleRate=44100,
+        sampleRate=FEATURE_SAMPLE_RATE,
         replayGain=-6,
         startTime=start,
         endTime=end,
     )()
+
+
+def load_audio_windows(
+    source: Path,
+    windows: list[tuple[float, float]],
+    duration: float | None,
+    standard: Any,
+) -> Iterator[Any]:
+    if len(windows) > 1 and duration is not None and 0 < duration <= MAX_BUFFERED_TRACK_SECONDS:
+        try:
+            # EasyLoader resamples before trimming, so apply the same Essentia trim to the shared buffer.
+            audio = load_audio_window(source, 0.0, max(end for _, end in windows), standard)
+            trimmed = [
+                standard.Trimmer(sampleRate=FEATURE_SAMPLE_RATE, startTime=start, endTime=end)(audio)
+                for start, end in windows
+            ]
+        except RuntimeError:
+            pass
+        else:
+            del audio
+            yield from trimmed
+            return
+
+    for start, end in windows:
+        yield load_audio_window(source, start, end, standard)
 
 
 def prepare_item(
@@ -354,13 +382,14 @@ def prepare_item(
     dynamics = standard.DynamicComplexity()
     loudness = standard.Loudness()
     resample_for_embedding = standard.Resample(
-        inputSampleRate=44100,
+        inputSampleRate=FEATURE_SAMPLE_RATE,
         outputSampleRate=16000,
     )
 
-    for start, end in windows:
+    audio_windows = load_audio_windows(source, windows, duration, standard)
+    for _window in windows:
         decode_started = time.perf_counter()
-        feature_audio = load_audio_window(source, start, end, standard)
+        feature_audio = next(audio_windows)
         decode_seconds += time.perf_counter() - decode_started
         if len(feature_audio) == 0:
             continue
