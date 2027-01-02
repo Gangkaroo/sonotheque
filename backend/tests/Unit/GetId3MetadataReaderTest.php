@@ -49,6 +49,25 @@ class GetId3MetadataReaderTest extends TestCase
         $this->assertContains('Other', $metadata->rawMetadata['comments']['genre']);
     }
 
+    public function test_it_reads_mp3s_with_structured_id3_contributor_credits(): void
+    {
+        $path = $this->temporaryDirectory.DIRECTORY_SEPARATOR.'credits.mp3';
+        $payload = $this->frame('TIT2', "\0Track title")
+            .$this->frame('IPLS', "\0guitar\0Example Musician\0");
+        $payload .= str_repeat("\0", 1024 - strlen($payload));
+        file_put_contents(
+            $path,
+            'ID3'.chr(3).chr(0).chr(0).$this->synchsafe(strlen($payload)).$payload
+                .$this->audio().$this->id3v1('Legacy title', 'Legacy artist', 'Other'),
+        );
+
+        $metadata = $this->reader()->read($path);
+
+        $this->assertSame('Track title', $metadata->title);
+        $this->assertSame(['Legacy artist'], $metadata->artists);
+        $this->assertSame('Example Musician', $metadata->rawMetadata['tags']['id3v2']['involved_people_list'][0]['person']);
+    }
+
     public function test_id3v1_values_remain_available_when_id3v2_is_absent(): void
     {
         $path = $this->temporaryDirectory.DIRECTORY_SEPARATOR.'legacy.mp3';

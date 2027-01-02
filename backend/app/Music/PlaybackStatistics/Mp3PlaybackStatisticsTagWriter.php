@@ -2,6 +2,7 @@
 
 namespace App\Music\PlaybackStatistics;
 
+use App\Music\Metadata\GetId3FileInfo;
 use App\Music\Metadata\Mp3Id3v2TagEditor;
 use Carbon\CarbonInterface;
 use RuntimeException;
@@ -40,8 +41,7 @@ class Mp3PlaybackStatisticsTagWriter implements PlaybackStatisticsTagWriter
             $firstPlayedAt,
             $lastPlayedAt,
         ): void {
-            $information = (new \getID3())->analyze($temporaryPath);
-            \getid3_lib::CopyTagsToComments($information);
+            $information = GetId3FileInfo::read($temporaryPath);
             $statistics = $this->reader->read($information);
             if ($statistics->playCount !== max(0, $playCount)
                 || ! $this->sameInstant($statistics->firstPlayedAt, $firstPlayedAt)

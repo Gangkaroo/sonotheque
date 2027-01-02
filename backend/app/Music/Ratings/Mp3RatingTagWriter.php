@@ -2,6 +2,7 @@
 
 namespace App\Music\Ratings;
 
+use App\Music\Metadata\GetId3FileInfo;
 use App\Music\Metadata\Mp3Id3v2TagEditor;
 use App\Music\PlaybackStatistics\UnsupportedPlaybackStatisticsTagFormat;
 use RuntimeException;
@@ -33,8 +34,7 @@ final class Mp3RatingTagWriter
             [],
             [RatingTagReader::ALBUM_RATING_DESCRIPTION => $albumValue],
             function (string $temporaryPath) use ($trackHalfSteps, $albumHalfSteps): void {
-                $information = (new \getID3())->analyze($temporaryPath);
-                \getid3_lib::CopyTagsToComments($information);
+                $information = GetId3FileInfo::read($temporaryPath);
                 $written = $this->reader->read($information);
                 if (! $written->trackTagPresent
                     || ! $written->albumTagPresent

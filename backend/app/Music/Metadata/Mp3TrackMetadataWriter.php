@@ -201,8 +201,7 @@ class Mp3TrackMetadataWriter implements TrackMetadataWriter
     /** @return array{?int, ?int, ?int} */
     private function positions(string $path): array
     {
-        $information = (new \getID3())->analyze($path);
-        \getid3_lib::CopyTagsToComments($information);
+        $information = GetId3FileInfo::read($path);
         $comments = $information['comments'] ?? [];
         $id3Comments = $information['id3v2']['comments'] ?? [];
 

@@ -4,6 +4,7 @@ namespace App\Music\Scanning;
 
 use App\Music\Artwork\EmbeddedArtwork;
 use App\Music\Catalog\RecordLabelTagReader;
+use App\Music\Metadata\GetId3FileInfo;
 use RuntimeException;
 use Throwable;
 
@@ -109,11 +110,7 @@ class GetId3MetadataReader implements AudioMetadataReader
     /** @return array<string, mixed> */
     protected function analyze(string $absolutePath): array
     {
-        $getId3 = new \getID3();
-        $information = $getId3->analyze($absolutePath);
-        \getid3_lib::CopyTagsToComments($information);
-
-        return $information;
+        return GetId3FileInfo::read($absolutePath);
     }
 
     /** @param array<string, mixed> $rawMetadata */
