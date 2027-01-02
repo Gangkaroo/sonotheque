@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import TrackMetadataDialog from '@/components/TrackMetadataDialog.vue'
+import TrackBatchMetadataDialog from '@/components/TrackBatchMetadataDialog.vue'
 import { i18n } from '@/plugins/i18n'
 import { vuetify } from '@/plugins/vuetify'
 import type { TrackDetail } from '@/stores/catalog'
@@ -67,15 +68,16 @@ describe('TrackMetadataDialog', () => {
     document.body.innerHTML = ''
   })
 
-  it('initializes from the track and submits the preview payload', async () => {
-    apiRequestMock.mockResolvedValue(previewResult())
-    mountDialog()
+  it('checks for changes and queues the normalized edit with one click', async () => {
+    apiRequestMock.mockResolvedValueOnce(previewResult()).mockResolvedValueOnce({ id: 70, status: 'failed' })
+    const wrapper = mountDialog()
     await flushPromises()
 
-    findButton('Review changes')?.click()
+    expect(findButton('Review changes')).toBeUndefined()
+    findButton('Apply changes')?.click()
     await flushPromises()
 
-    expect(apiRequestMock).toHaveBeenCalledWith('/tracks/11/metadata/preview', {
+    expect(apiRequestMock).toHaveBeenNthCalledWith(1, '/tracks/11/metadata/preview', {
       method: 'POST',
       body: JSON.stringify({
         title: 'Track title',
@@ -90,6 +92,27 @@ describe('TrackMetadataDialog', () => {
         removedTagKeys: [],
       }),
     })
+    expect(apiRequestMock).toHaveBeenNthCalledWith(2, '/tracks/11/metadata-edits', {
+      method: 'POST',
+      body: JSON.stringify({ title: 'Normalized title', fingerprint: 'fingerprint' }),
+    })
+    wrapper.unmount()
+  })
+
+  it.each([
+    [{ changes: [] }, 'No metadata values were changed.'],
+    [{ supported: false }, 'Metadata editing currently supports MP3 files'],
+  ])('stays on the form when the edit cannot be queued (%j)', async (preview, message) => {
+    apiRequestMock.mockResolvedValue({ ...previewResult(), ...preview })
+    mountDialog()
+    await flushPromises()
+
+    findButton('Apply changes')?.click()
+    await flushPromises()
+
+    expect(apiRequestMock).toHaveBeenCalledTimes(1)
+    expect(document.body.textContent).toContain(message)
+    expect(findButton('Apply changes')).toBeDefined()
   })
 
   it('reports completion after the background metadata job finishes', async () => {
@@ -100,8 +123,6 @@ describe('TrackMetadataDialog', () => {
     const wrapper = mountDialog()
     await flushPromises()
 
-    findButton('Review changes')?.click()
-    await flushPromises()
     vi.useFakeTimers()
     findButton('Apply changes')?.click()
     await flushPromises()
@@ -115,6 +136,43 @@ describe('TrackMetadataDialog', () => {
     expect(wrapper.emitted('completed')).toHaveLength(1)
     expect(wrapper.emitted('update:modelValue')).toContainEqual([false])
   })
+
+  it('queues selected track edits from the batch form with no separate review', async () => {
+    apiRequestMock
+      .mockResolvedValueOnce({ fields: Object.fromEntries(
+        ['artistNames', 'composers', 'performers', 'genres', 'comment', 'trackNumber', 'discNumber', 'year']
+          .map(field => [field, { mixed: false, value: null, values: [] }]),
+      ) })
+      .mockResolvedValueOnce({ fingerprint: 'batch-fingerprint', affectedFiles: 2, unsupportedFiles: 0 })
+      .mockResolvedValueOnce({ id: 71, status: 'pending', items: [] })
+      .mockResolvedValueOnce({ id: 71, status: 'completed', succeededItems: 2, items: [] })
+    const wrapper = mount(TrackBatchMetadataDialog, {
+      attachTo: document.body,
+      props: { albumId: 42, modelValue: false, tracks: [track, { ...track, id: 12 }] },
+      global: { plugins: [createPinia(), i18n, vuetify] },
+    })
+    await wrapper.setProps({ modelValue: true })
+    await flushPromises()
+
+    const commentField = document.body.querySelector('textarea')?.closest('.metadata-field')
+    commentField?.querySelector<HTMLInputElement>('input[type=checkbox]')?.click()
+    await flushPromises()
+    vi.useFakeTimers()
+    findButton('Apply changes')?.click()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(1000)
+
+    const payload = { trackIds: [11, 12], changes: { comment: null } }
+    expect(apiRequestMock).toHaveBeenNthCalledWith(2, '/albums/42/tracks/metadata/preview', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+    expect(apiRequestMock).toHaveBeenNthCalledWith(3, '/albums/42/tracks/metadata-edits', {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, fingerprint: 'batch-fingerprint' }),
+    })
+    expect(wrapper.emitted('completed')).toEqual([[2]])
+  })
 })
 
 function previewResult() {
@@ -124,7 +182,7 @@ function previewResult() {
     format: 'mp3',
     supported: true,
     fingerprint: 'fingerprint',
-    values: {},
+    values: { title: 'Normalized title' },
     changes: [{ field: 'title', current: 'Old title', proposed: 'Track title' }],
   }
 }

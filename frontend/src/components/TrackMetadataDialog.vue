@@ -18,10 +18,9 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const step = ref<'form' | 'preview' | 'queued'>('form')
+const step = ref<'form' | 'queued'>('form')
 const loading = ref(false)
 const error = ref<string | null>(null)
-const preview = ref<MetadataPreview | null>(null)
 const removedTagKeys = ref<string[]>([])
 const form = reactive({
   title: '',
@@ -34,12 +33,6 @@ const form = reactive({
   discNumber: '',
   year: '',
 })
-
-interface MetadataChange {
-  field: 'title' | 'artistNames' | 'composers' | 'performers' | 'genres' | 'comment' | 'trackNumber' | 'discNumber' | 'year' | 'removedTagKeys'
-  current: string | number | string[] | null
-  proposed: string | number | string[] | null
-}
 
 interface MetadataValues {
   title: string
@@ -55,14 +48,11 @@ interface MetadataValues {
 }
 
 interface MetadataPreview {
-  trackId: number
-  file: string
-  format: string
   supported: boolean
   supportIssue?: string | null
   fingerprint: string
   values: MetadataValues
-  changes: MetadataChange[]
+  changes: unknown[]
 }
 
 interface MetadataBackup {
@@ -123,7 +113,6 @@ function initialize() {
     year: props.track.year?.toString() ?? '',
   })
   step.value = 'form'
-  preview.value = null
   error.value = null
   removedTagKeys.value = []
 }
@@ -152,30 +141,30 @@ function nullableInteger(value: string) {
   return trimmed === '' ? null : Number(trimmed)
 }
 
-async function previewEdit() {
+async function queueEdit() {
+  if (loading.value) return
+  const trackId = props.track.id
   loading.value = true
   error.value = null
   try {
-    preview.value = await apiRequest<MetadataPreview>(`/tracks/${props.track.id}/metadata/preview`, {
+    const preview = await apiRequest<MetadataPreview>(`/tracks/${trackId}/metadata/preview`, {
       method: 'POST',
       body: JSON.stringify(metadataValues()),
     })
-    step.value = 'preview'
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : t('tracks.metadataEditFailed')
-  } finally {
-    loading.value = false
-  }
-}
-
-async function queueEdit() {
-  if (!preview.value) return
-  loading.value = true
-  error.value = null
-  try {
-    const queuedJob = await apiRequest<MetadataEditJob>(`/tracks/${props.track.id}/metadata-edits`, {
+    if (!props.modelValue || props.track.id !== trackId) return
+    if (!preview.supported) {
+      error.value = preview.supportIssue
+        ? t(`tracks.metadataSupportIssues.${preview.supportIssue}`)
+        : t('tracks.metadataMp3Only')
+      return
+    }
+    if (!preview.changes.length) {
+      error.value = t('tracks.metadataNoChanges')
+      return
+    }
+    const queuedJob = await apiRequest<MetadataEditJob>(`/tracks/${trackId}/metadata-edits`, {
       method: 'POST',
-      body: JSON.stringify({ ...preview.value.values, fingerprint: preview.value.fingerprint }),
+      body: JSON.stringify({ ...preview.values, fingerprint: preview.fingerprint }),
     })
     step.value = 'queued'
     startPolling(queuedJob)
@@ -184,26 +173,6 @@ async function queueEdit() {
   } finally {
     loading.value = false
   }
-}
-
-function metadataFieldLabel(field: MetadataChange['field']) {
-  return t({
-    title: 'tracks.metadataTitle',
-    artistNames: 'tracks.artists',
-    composers: 'tracks.composers',
-    performers: 'tracks.performers',
-    genres: 'tracks.genres',
-    comment: 'tracks.comment',
-    trackNumber: 'tracks.trackNumber',
-    discNumber: 'tracks.discNumber',
-    year: 'tracks.year',
-    removedTagKeys: 'tracks.removeAdditionalTags',
-  }[field])
-}
-
-function metadataValue(value: MetadataChange['current']) {
-  if (Array.isArray(value)) return value.length ? value.join(', ') : '-'
-  return value === null || value === '' ? '-' : String(value)
 }
 
 watch(() => props.modelValue, (open) => {
@@ -273,27 +242,6 @@ watch(() => props.track.id, () => {
               :title="t('tracks.removeAdditionalTags')"
             />
           </template>
-          <div class="text-caption text-medium-emphasis">{{ t('tracks.metadataPreviewHint') }}</div>
-        </template>
-
-        <template v-else-if="step === 'preview' && preview">
-          <v-alert v-if="!preview.supported" class="mb-4" type="warning" variant="tonal">
-            {{ preview.supportIssue
-              ? t(`tracks.metadataSupportIssues.${preview.supportIssue}`)
-              : t('tracks.metadataMp3Only') }}
-          </v-alert>
-          <div class="text-body-2 text-medium-emphasis mb-3">{{ preview.file }}</div>
-          <v-list v-if="preview.changes.length" border rounded>
-            <v-list-item v-for="change in preview.changes" :key="change.field">
-              <v-list-item-title>{{ metadataFieldLabel(change.field) }}</v-list-item-title>
-              <v-list-item-subtitle class="metadata-change">
-                <span>{{ metadataValue(change.current) }}</span>
-                <v-icon icon="mdi-arrow-right" size="small" />
-                <strong>{{ metadataValue(change.proposed) }}</strong>
-              </v-list-item-subtitle>
-            </v-list-item>
-          </v-list>
-          <v-alert v-else type="info" variant="tonal">{{ t('tracks.metadataNoChanges') }}</v-alert>
         </template>
 
         <template v-else-if="step === 'queued' && job">
@@ -311,9 +259,6 @@ watch(() => props.track.id, () => {
       </v-card-text>
 
       <v-card-actions>
-        <v-btn v-if="step === 'preview'" :disabled="loading" @click="step = 'form'">
-          {{ t('tracks.metadataBack') }}
-        </v-btn>
         <v-spacer />
         <v-btn
           :disabled="loading || (step === 'queued' && job?.status !== 'failed')"
@@ -327,16 +272,6 @@ watch(() => props.track.id, () => {
           :disabled="!canEdit || !form.title.trim() || !cleanNames(form.artistNames).length"
           :loading="loading"
           variant="flat"
-          @click="previewEdit"
-        >
-          {{ t('tracks.metadataReview') }}
-        </v-btn>
-        <v-btn
-          v-else-if="step === 'preview'"
-          color="primary"
-          :disabled="!preview?.supported || !preview?.changes.length"
-          :loading="loading"
-          variant="flat"
           @click="queueEdit"
         >
           {{ t('tracks.metadataApply') }}
@@ -345,11 +280,3 @@ watch(() => props.track.id, () => {
     </v-card>
   </v-dialog>
 </template>
-
-<style scoped>
-.metadata-change {
-  align-items: center;
-  display: flex;
-  gap: 8px;
-}
-</style>

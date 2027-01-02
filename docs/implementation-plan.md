@@ -752,7 +752,9 @@ Completed:
   explained by those blocks. Raw parser diagnostics remain available; scans
   never remove bytes. Custom UTF-16 ratings use matching decoded values rather
   than binary placeholders, without guessing unsupported rating scales.
-- Previewed and queued MP3 track/album metadata editing with verification, conflict fingerprints, and optional durable backups
+- Queued MP3 track, batch, and album-wide metadata editing with automatic
+  pre-write checks, conflict fingerprints, verification, and optional durable
+  backups.
 - Track, album, and artist detail timestamps for when catalog records were added
   and last updated, plus track- and album-level cleanup of additional ID3v2
   frames. Playback-statistics frames are identified and protected while tag

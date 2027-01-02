@@ -21,11 +21,11 @@ const dialogOpen = computed({
   get: () => props.modelValue,
   set: (value: boolean) => emit('update:modelValue', value),
 })
-const step = ref<'form' | 'preview' | 'queued'>('form')
+const step = ref<'form' | 'queued'>('form')
 const loading = ref(false)
 const error = ref<string | null>(null)
 const initial = ref<TrackBatchMetadataPreview | null>(null)
-const preview = ref<TrackBatchMetadataPreview | null>(null)
+const unsupportedFiles = ref<UnsupportedFile[]>([])
 const enabled = reactive<Record<TrackBatchMetadataField, boolean>>({
   artistNames: false,
   composers: false,
@@ -56,31 +56,18 @@ interface TrackBatchFieldState {
   values: MetadataValue[]
 }
 
-interface TrackBatchMetadataChange {
-  field: TrackBatchMetadataField
-  mixed: boolean
-  current: MetadataValue
-  proposed: MetadataValue
-  affectedFiles: number
-}
-
-interface TrackBatchMetadataFile {
-  trackId: number
-  trackTitle: string
-  file: string | null
-  format: string | null
-  supported: boolean
-  supportIssue?: string | null
-  affected: boolean
-}
-
 interface TrackBatchMetadataPreview {
   fingerprint: string
   fields: Record<TrackBatchMetadataField, TrackBatchFieldState>
-  changes: TrackBatchMetadataChange[]
-  files: TrackBatchMetadataFile[]
+  files: (UnsupportedFile & { affected: boolean; supported: boolean })[]
   affectedFiles: number
   unsupportedFiles: number
+}
+
+interface UnsupportedFile {
+  trackId: number
+  trackTitle: string
+  supportIssue?: string | null
 }
 
 interface MetadataBackup {
@@ -137,7 +124,7 @@ async function initialize() {
   loading.value = true
   error.value = null
   initial.value = null
-  preview.value = null
+  unsupportedFiles.value = []
   Object.keys(enabled).forEach((field) => {
     enabled[field as TrackBatchMetadataField] = false
   })
@@ -199,38 +186,44 @@ function changes() {
   return values
 }
 
-function requestPreview(values: Partial<Record<TrackBatchMetadataField, MetadataValue>>) {
-  return apiRequest<TrackBatchMetadataPreview>(`/albums/${props.albumId}/tracks/metadata/preview`, {
+function requestPreview(
+  values: Partial<Record<TrackBatchMetadataField, MetadataValue>>,
+  trackIds = props.tracks.map(track => track.id),
+  albumId = props.albumId,
+) {
+  return apiRequest<TrackBatchMetadataPreview>(`/albums/${albumId}/tracks/metadata/preview`, {
     method: 'POST',
-    body: JSON.stringify({ trackIds: props.tracks.map((track) => track.id), changes: values }),
+    body: JSON.stringify({ trackIds, changes: values }),
   })
 }
 
-async function review() {
-  loading.value = true
-  error.value = null
-  try {
-    preview.value = await requestPreview(changes())
-    step.value = 'preview'
-  } catch (cause) {
-    error.value = errorMessage(cause)
-  } finally {
-    loading.value = false
-  }
-}
-
 async function apply() {
-  if (!preview.value) return
+  if (loading.value || !initial.value || !formValid.value) return
+  const albumId = props.albumId
+  const trackIds = props.tracks.map(track => track.id)
+  const values = changes()
 
   loading.value = true
   error.value = null
+  unsupportedFiles.value = []
   try {
-    const queuedJob = await apiRequest<MetadataJob>(`/albums/${props.albumId}/tracks/metadata-edits`, {
+    const preview = await requestPreview(values, trackIds, albumId)
+    if (!dialogOpen.value || props.albumId !== albumId) return
+    if (preview.unsupportedFiles) {
+      error.value = t('albums.batchMetadataUnsupported', { count: preview.unsupportedFiles })
+      unsupportedFiles.value = preview.files.filter(file => file.affected && !file.supported)
+      return
+    }
+    if (!preview.affectedFiles) {
+      error.value = t('tracks.metadataNoChanges')
+      return
+    }
+    const queuedJob = await apiRequest<MetadataJob>(`/albums/${albumId}/tracks/metadata-edits`, {
       method: 'POST',
       body: JSON.stringify({
-        trackIds: props.tracks.map((track) => track.id),
-        changes: changes(),
-        fingerprint: preview.value.fingerprint,
+        trackIds,
+        changes: values,
+        fingerprint: preview.fingerprint,
       }),
     })
     step.value = 'queued'
@@ -240,19 +233,6 @@ async function apply() {
   } finally {
     loading.value = false
   }
-}
-
-function fieldLabel(field: TrackBatchMetadataField) {
-  return {
-    artistNames: t('tracks.artists'),
-    composers: t('tracks.composers'),
-    performers: t('tracks.performers'),
-    genres: t('tracks.genres'),
-    comment: t('tracks.comment'),
-    trackNumber: t('tracks.trackNumber'),
-    discNumber: t('tracks.discNumber'),
-    year: t('tracks.year'),
-  }[field]
 }
 
 function valueLabel(value: MetadataValue) {
@@ -288,6 +268,13 @@ watch(dialogOpen, (open) => {
     <v-card prepend-icon="mdi-tag-multiple-outline" :title="t('albums.batchMetadataTitle', { count: tracks.length })">
       <v-card-text>
         <v-alert v-if="error" class="mb-4" type="error" variant="tonal">{{ error }}</v-alert>
+        <v-list v-if="unsupportedFiles.length" border rounded class="metadata-file-list mb-4" density="compact">
+          <v-list-item v-for="file in unsupportedFiles" :key="file.trackId" :title="file.trackTitle">
+            <v-list-item-subtitle v-if="file.supportIssue">
+              {{ t(`tracks.metadataSupportIssues.${file.supportIssue}`) }}
+            </v-list-item-subtitle>
+          </v-list-item>
+        </v-list>
 
         <template v-if="step === 'form'">
           <v-alert class="mb-4" type="info" variant="tonal">{{ t('albums.batchMetadataHint') }}</v-alert>
@@ -330,41 +317,6 @@ watch(dialogOpen, (open) => {
           </template>
         </template>
 
-        <template v-else-if="step === 'preview' && preview">
-          <v-alert v-if="preview.unsupportedFiles" class="mb-4" type="warning" variant="tonal">
-            {{ t('albums.batchMetadataUnsupported', { count: preview.unsupportedFiles }) }}
-          </v-alert>
-          <v-list v-if="preview.changes.length" border rounded class="mb-4">
-            <v-list-item v-for="change in preview.changes" :key="change.field">
-              <v-list-item-title>{{ fieldLabel(change.field) }}</v-list-item-title>
-              <v-list-item-subtitle class="metadata-change">
-                <span>{{ change.mixed ? t('albums.multipleValues') : valueLabel(change.current) }}</span>
-                <v-icon icon="mdi-arrow-right" size="small" />
-                <strong>{{ valueLabel(change.proposed) }}</strong>
-              </v-list-item-subtitle>
-              <template #append>
-                <v-chip size="x-small" variant="tonal">{{ t('albums.affectedTrackCount', { count: change.affectedFiles }) }}</v-chip>
-              </template>
-            </v-list-item>
-          </v-list>
-          <v-alert v-else class="mb-4" type="info" variant="tonal">{{ t('albums.metadataNoChanges') }}</v-alert>
-
-          <div class="text-subtitle-2 mb-2">{{ t('albums.metadataAffectedFiles', { count: preview.affectedFiles }) }}</div>
-          <v-list border rounded class="metadata-file-list" density="compact">
-            <v-list-item
-              v-for="file in preview.files.filter((entry) => entry.affected)"
-              :key="file.trackId"
-              :prepend-icon="file.supported ? 'mdi-file-music-outline' : 'mdi-alert-outline'"
-              :title="file.trackTitle"
-            >
-              <v-list-item-subtitle>
-                <div>{{ file.file ?? '-' }}</div>
-                <div v-if="file.supportIssue" class="text-warning">{{ t(`tracks.metadataSupportIssues.${file.supportIssue}`) }}</div>
-              </v-list-item-subtitle>
-            </v-list-item>
-          </v-list>
-        </template>
-
         <template v-else-if="step === 'queued' && job">
           <div class="font-weight-bold mb-2">{{ t(`albums.metadataStatuses.${job.status}`) }}</div>
           <v-progress-linear class="mb-2" color="primary" :model-value="progress()" rounded />
@@ -393,15 +345,11 @@ watch(dialogOpen, (open) => {
         </template>
       </v-card-text>
       <v-card-actions>
-        <v-btn v-if="step === 'preview'" :disabled="loading" @click="step = 'form'">{{ t('tracks.metadataBack') }}</v-btn>
         <v-spacer />
         <v-btn :disabled="loading || (step === 'queued' && !['partial', 'failed'].includes(job?.status ?? ''))" @click="dialogOpen = false">
           {{ t('settings.cancel') }}
         </v-btn>
-        <v-btn v-if="step === 'form'" color="primary" :disabled="!initial || !formValid" :loading="loading" variant="flat" @click="review">
-          {{ t('tracks.metadataReview') }}
-        </v-btn>
-        <v-btn v-else-if="step === 'preview'" color="primary" :disabled="!preview?.affectedFiles || Boolean(preview?.unsupportedFiles)" :loading="loading" variant="flat" @click="apply">
+        <v-btn v-if="step === 'form'" color="primary" :disabled="!initial || !formValid" :loading="loading" variant="flat" @click="apply">
           {{ t('tracks.metadataApply') }}
         </v-btn>
       </v-card-actions>
@@ -410,12 +358,6 @@ watch(dialogOpen, (open) => {
 </template>
 
 <style scoped>
-.metadata-change {
-  align-items: center;
-  display: flex;
-  gap: 8px;
-}
-
 .metadata-file-list {
   max-height: 320px;
   overflow-y: auto;

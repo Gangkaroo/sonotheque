@@ -48,8 +48,8 @@ The Info panel in this screenshot uses sample enrichment text.
 
 - Read common audio metadata and ID3 tags with tolerant fallbacks for malformed
   files.
-- Preview and apply individual, album-wide, or selected-track metadata edits,
-  including verification and optional backups.
+- Apply individual, album-wide, or selected-track metadata edits, with
+  pre-write checks, verification, and optional backups.
 - Store album notes, owned physical copies, format, purchase source and date,
   condition, and Discogs release links.
 - Rate albums and tracks from 0.5 to 5 stars in half-star increments, with

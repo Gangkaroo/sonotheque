@@ -20,10 +20,10 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const step = ref<'form' | 'preview' | 'queued'>('form')
+const step = ref<'form' | 'queued'>('form')
 const loading = ref(false)
 const error = ref<string | null>(null)
-const preview = ref<AlbumMetadataPreview | null>(null)
+const unsupportedFiles = ref<AlbumMetadataFile[]>([])
 const commentEnabled = ref(false)
 const commentsMixed = ref(false)
 const updateTrackArtists = ref(true)
@@ -85,30 +85,19 @@ interface AlbumMetadataValues {
   removedTagKeys: string[]
 }
 
-interface AlbumMetadataChange {
-  field: 'albumTitle' | 'albumArtist' | 'releaseYear' | 'totalDiscs' | 'genres' | 'recordLabels' | 'comment' | 'removedTagKeys'
-  current: string | number | string[] | AlbumMetadataRecordLabel[] | null
-  proposed: string | number | string[] | AlbumMetadataRecordLabel[] | null
-  fileValuesDiffer?: boolean
-}
-
 interface AlbumMetadataFile {
   trackId: number
   trackTitle: string
   file: string | null
-  format: string | null
   supported: boolean
   supportIssue?: string | null
 }
 
 interface AlbumMetadataPreview {
-  albumId: number
   fingerprint: string
   values: AlbumMetadataValues
-  changes: AlbumMetadataChange[]
-  trackArtistsWillChange: boolean
+  changes: unknown[]
   files: AlbumMetadataFile[]
-  supportedFiles: number
   unsupportedFiles: number
 }
 
@@ -188,7 +177,7 @@ function initialize() {
   recordLabelSuggestionsLoaded.value = false
   recordLabelSuggestionsError.value = null
   step.value = 'form'
-  preview.value = null
+  unsupportedFiles.value = []
   error.value = null
   void loadRecordLabelSuggestions()
 }
@@ -303,31 +292,32 @@ async function submitSuggestion(
   }
 }
 
-async function previewEdit() {
+async function queueEdit() {
+  if (loading.value) return
+  const albumId = props.album.id
   loading.value = true
   error.value = null
+  unsupportedFiles.value = []
   try {
-    preview.value = await apiRequest<AlbumMetadataPreview>(`/albums/${props.album.id}/metadata/preview`, {
+    const preview = await apiRequest<AlbumMetadataPreview>(`/albums/${albumId}/metadata/preview`, {
       method: 'POST',
       body: JSON.stringify(metadataValues()),
     })
-    step.value = 'preview'
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : t('albums.metadataEditFailed')
-  } finally {
-    loading.value = false
-  }
-}
-
-async function queueEdit() {
-  if (!preview.value) return
-  loading.value = true
-  error.value = null
-  try {
-    const queuedJob = await apiRequest<AlbumMetadataJob>(`/albums/${props.album.id}/metadata-edits`, {
+    if (!props.modelValue || props.album.id !== albumId) return
+    if (preview.unsupportedFiles) {
+      unsupportedFiles.value = preview.files.filter(file => !file.supported)
+      error.value = unsupportedSummary(unsupportedFiles.value)
+      return
+    }
+    if (!preview.changes.length) {
+      error.value = t('albums.metadataNoChanges')
+      return
+    }
+    const queuedJob = await apiRequest<AlbumMetadataJob>(`/albums/${albumId}/metadata-edits`, {
       method: 'POST',
-      body: JSON.stringify({ ...preview.value.values, fingerprint: preview.value.fingerprint }),
+      body: JSON.stringify({ ...preview.values, fingerprint: preview.fingerprint }),
     })
+    if (!props.modelValue || props.album.id !== albumId) return
     step.value = 'queued'
     startPolling(queuedJob)
   } catch (cause) {
@@ -337,37 +327,15 @@ async function queueEdit() {
   }
 }
 
-function metadataFieldLabel(field: AlbumMetadataChange['field']) {
-  return t({
-    albumTitle: 'albums.metadataAlbumTitle',
-    albumArtist: 'albums.metadataAlbumArtist',
-    releaseYear: 'albums.releaseYear',
-    totalDiscs: 'albums.totalDiscs',
-    genres: 'tracks.genres',
-    recordLabels: 'albums.recordLabels',
-    comment: 'tracks.comment',
-    removedTagKeys: 'tracks.removeAdditionalTags',
-  }[field])
-}
-
-function metadataValue(value: AlbumMetadataChange['current']) {
-  if (Array.isArray(value)) {
-    if (!value.length) return '-'
-    return value.map(item => typeof item === 'string' ? item : recordLabelText(item)).join(', ')
-  }
-  return value === null || value === '' ? '-' : String(value)
-}
-
 function metadataProgress() {
   return job.value?.totalItems
     ? Math.round((job.value.processedItems / job.value.totalItems) * 100)
     : 0
 }
 
-function unsupportedSummary() {
-  const unsupportedFiles = preview.value?.files.filter(file => !file.supported) ?? []
-  const issues = unsupportedFiles.map(file => file.supportIssue)
-  const count = unsupportedFiles.length
+function unsupportedSummary(files: AlbumMetadataFile[]) {
+  const issues = files.map(file => file.supportIssue)
+  const count = files.length
   if (issues.every(issue => issue?.startsWith('id3v2_'))) return t('albums.metadataUnsupportedTagFiles', { count })
   if (issues.every(issue => issue === 'unsupported_format')) return t('albums.metadataUnsupportedFiles', { count })
   return t('albums.metadataUnsupportedMixedFiles', { count })
@@ -388,6 +356,19 @@ watch(() => props.album.id, () => {
     <v-card prepend-icon="mdi-tag-edit-outline" :title="t('albums.editMetadata')">
       <v-card-text>
         <v-alert v-if="error" class="mb-4" type="error" variant="tonal">{{ error }}</v-alert>
+        <v-list v-if="unsupportedFiles.length" border rounded class="metadata-file-list mb-4" density="compact">
+          <v-list-item
+            v-for="file in unsupportedFiles"
+            :key="file.trackId"
+            prepend-icon="mdi-alert-outline"
+            :title="file.trackTitle"
+          >
+            <v-list-item-subtitle v-if="file.file">{{ file.file }}</v-list-item-subtitle>
+            <v-list-item-subtitle v-if="file.supportIssue">
+              {{ t(`tracks.metadataSupportIssues.${file.supportIssue}`) }}
+            </v-list-item-subtitle>
+          </v-list-item>
+        </v-list>
 
         <template v-if="step === 'form'">
           <v-text-field v-model="form.albumTitle" :label="t('albums.metadataAlbumTitle')" maxlength="512" />
@@ -584,52 +565,7 @@ watch(() => props.album.id, () => {
               :total-track-count="album.trackCount"
             />
           </template>
-          <div class="text-caption text-medium-emphasis">{{ t('albums.metadataPreviewHint') }}</div>
-        </template>
-
-        <template v-else-if="step === 'preview' && preview">
-          <v-alert v-if="preview.trackArtistsWillChange" class="mb-4" type="info" variant="tonal">
-            {{ t('albums.metadataTrackArtistsWillChange') }}
-          </v-alert>
-          <v-alert v-if="preview.unsupportedFiles" class="mb-4" type="warning" variant="tonal">
-            {{ unsupportedSummary() }}
-          </v-alert>
-          <v-list v-if="preview.changes.length" border rounded class="mb-4">
-            <v-list-item v-for="change in preview.changes" :key="change.field">
-              <v-list-item-title>{{ metadataFieldLabel(change.field) }}</v-list-item-title>
-              <v-list-item-subtitle class="metadata-change">
-                <span>{{ metadataValue(change.current) }}</span>
-                <v-icon icon="mdi-arrow-right" size="small" />
-                <strong>{{ metadataValue(change.proposed) }}</strong>
-              </v-list-item-subtitle>
-              <v-list-item-subtitle v-if="change.fileValuesDiffer" class="text-medium-emphasis">
-                {{ t('albums.metadataFileValuesDiffer') }}
-              </v-list-item-subtitle>
-            </v-list-item>
-          </v-list>
-          <v-alert v-else class="mb-4" type="info" variant="tonal">{{ t('albums.metadataNoChanges') }}</v-alert>
-
-          <div class="text-subtitle-2 mb-2">{{ t('albums.metadataAffectedFiles', { count: preview.files.length }) }}</div>
-          <v-list border rounded class="metadata-file-list" density="compact">
-            <v-list-item
-              v-for="file in preview.files"
-              :key="file.trackId"
-              :prepend-icon="file.supported ? 'mdi-file-music-outline' : 'mdi-alert-outline'"
-              :title="file.trackTitle"
-            >
-              <v-list-item-subtitle>
-                <div>{{ file.file ?? '-' }}</div>
-                <div v-if="file.supportIssue" class="text-warning">
-                  {{ t(`tracks.metadataSupportIssues.${file.supportIssue}`) }}
-                </div>
-              </v-list-item-subtitle>
-              <template #append>
-                <v-chip :color="file.supported ? 'success' : 'warning'" size="x-small" variant="tonal">
-                  {{ file.format ?? '-' }}
-                </v-chip>
-              </template>
-            </v-list-item>
-          </v-list>
+          <div class="text-caption text-medium-emphasis">{{ t('albums.metadataWriteHint') }}</div>
         </template>
 
         <template v-else-if="step === 'queued' && job">
@@ -667,9 +603,6 @@ watch(() => props.album.id, () => {
       </v-card-text>
 
       <v-card-actions>
-        <v-btn v-if="step === 'preview'" :disabled="loading" @click="step = 'form'">
-          {{ t('tracks.metadataBack') }}
-        </v-btn>
         <v-spacer />
         <v-btn
           :disabled="loading || (step === 'queued' && !['partial', 'failed'].includes(job?.status ?? ''))"
@@ -683,16 +616,6 @@ watch(() => props.album.id, () => {
           :disabled="!form.albumTitle.trim() || !form.albumArtist.trim()"
           :loading="loading"
           variant="flat"
-          @click="previewEdit"
-        >
-          {{ t('tracks.metadataReview') }}
-        </v-btn>
-        <v-btn
-          v-else-if="step === 'preview'"
-          color="primary"
-          :disabled="!preview?.changes.length || Boolean(preview?.unsupportedFiles)"
-          :loading="loading"
-          variant="flat"
           @click="queueEdit"
         >
           {{ t('tracks.metadataApply') }}
@@ -703,12 +626,6 @@ watch(() => props.album.id, () => {
 </template>
 
 <style scoped>
-.metadata-change {
-  align-items: center;
-  display: flex;
-  gap: 8px;
-}
-
 .metadata-file-list {
   max-height: 320px;
   overflow-y: auto;

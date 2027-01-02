@@ -74,32 +74,22 @@ describe('AlbumMetadataDialog', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     document.body.innerHTML = ''
   })
 
-  it('initializes from the album and submits the preview payload', async () => {
-    apiRequestMock.mockImplementation(async (path: string) => {
-      if (path.endsWith('/record-label-suggestions')) return { suggestions: [], errors: [] }
-      if (path.endsWith('/metadata/preview')) {
-        return {
-          albumId: 42,
-          fingerprint: 'fingerprint',
-          values: {},
-          changes: [],
-          trackArtistsWillChange: false,
-          files: [],
-          supportedFiles: 0,
-          unsupportedFiles: 0,
-        }
-      }
-      throw new Error(`Unexpected request: ${path}`)
-    })
-    mountDialog()
+  it('checks, queues, and reports completion with one Apply changes click', async () => {
+    apiRequestMock
+      .mockResolvedValueOnce({ suggestions: [], errors: [] })
+      .mockResolvedValueOnce(previewResult())
+      .mockResolvedValueOnce({ id: 70, status: 'pending', items: [] })
+      .mockResolvedValueOnce({ id: 70, status: 'completed', items: [] })
+    const wrapper = mountDialog()
     await flushPromises()
 
-    const reviewButton = findButton('Review changes')
-    expect(reviewButton).toBeDefined()
-    reviewButton?.click()
+    expect(findButton('Review changes')).toBeUndefined()
+    vi.useFakeTimers()
+    findButton('Apply changes')?.click()
     await flushPromises()
 
     expect(apiRequestMock).toHaveBeenCalledWith('/albums/42/metadata/preview', {
@@ -115,6 +105,53 @@ describe('AlbumMetadataDialog', () => {
         removedTagKeys: [],
       }),
     })
+    expect(apiRequestMock).toHaveBeenNthCalledWith(3, '/albums/42/metadata-edits', {
+      method: 'POST',
+      body: JSON.stringify({ albumTitle: 'Normalized album title', fingerprint: 'fingerprint' }),
+    })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(wrapper.emitted('completed')).toHaveLength(1)
+  })
+
+  it('does not queue edits when an affected file is unsupported', async () => {
+    apiRequestMock
+      .mockResolvedValueOnce({ suggestions: [], errors: [] })
+      .mockResolvedValueOnce({
+        ...previewResult(),
+        unsupportedFiles: 1,
+        files: [{
+          trackId: 11,
+          trackTitle: 'Unsupported track',
+          file: 'Artist/Album/track.flac',
+          supported: false,
+          supportIssue: 'unsupported_format',
+        }],
+      })
+    mountDialog()
+    await flushPromises()
+
+    findButton('Apply changes')?.click()
+    await flushPromises()
+
+    expect(apiRequestMock).toHaveBeenCalledTimes(2)
+    expect(document.body.textContent).toContain('The batch cannot start.')
+    expect(document.body.textContent).toContain('Artist/Album/track.flac')
+    expect(findButton('Apply changes')).toBeDefined()
+  })
+
+  it('keeps the form open without queuing an unchanged edit', async () => {
+    apiRequestMock
+      .mockResolvedValueOnce({ suggestions: [], errors: [] })
+      .mockResolvedValueOnce({ ...previewResult(), changes: [] })
+    mountDialog()
+    await flushPromises()
+
+    findButton('Apply changes')?.click()
+    await flushPromises()
+
+    expect(apiRequestMock).toHaveBeenCalledTimes(2)
+    expect(document.body.textContent).toContain('No album metadata values were changed.')
+    expect(findButton('Apply changes')).toBeDefined()
   })
 
   it('reports when choosing a label suggestion resolves the provider release', async () => {
@@ -146,6 +183,16 @@ describe('AlbumMetadataDialog', () => {
     expect(wrapper.emitted('releaseResolved')).toHaveLength(1)
   })
 })
+
+function previewResult() {
+  return {
+    fingerprint: 'fingerprint',
+    values: { albumTitle: 'Normalized album title' },
+    changes: [{ field: 'albumTitle', current: 'Album title', proposed: 'Normalized album title' }],
+    files: [],
+    unsupportedFiles: 0,
+  }
+}
 
 function mountDialog() {
   return mount(AlbumMetadataDialog, {
